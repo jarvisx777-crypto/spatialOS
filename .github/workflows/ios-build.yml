@@ -56,6 +56,9 @@ jobs:
           # Fails if the app crashed after launch.
           xcrun simctl spawn "$udid" launchctl list | grep "$id"
           ditto -c -k --keepParent "$app" build/SpatialOS-simulator.zip
+      - name: Report errors
+        if: failure()
+        run: bash ci/report-errors.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -80,6 +83,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO | tee build/logs/device.log
           cp -R build/dd/Build/Products/Release-iphoneos/SpatialOS.app build/Payload/
           cd build && zip -qry SpatialOS-UNSIGNED.ipa Payload
+      - name: Report errors
+        if: failure()
+        run: bash ci/report-errors.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -116,6 +122,9 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
           rm -f "$RUNNER_TEMP"/certificate.p12 "$RUNNER_TEMP"/profile.*
+      - name: Report errors
+        if: failure()
+        run: bash ci/report-errors.sh
       - uses: actions/upload-artifact@v4
         if: always() && env.HAS_SIGNING == 'true'
         with:
