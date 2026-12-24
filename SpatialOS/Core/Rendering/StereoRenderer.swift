@@ -1,0 +1,228 @@
+import MetalKit
+import simd
+
+enum RendererError: LocalizedError {
+    case noMetal, resource(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noMetal: return "This device does not support Metal."
+        case .resource(let name): return "Could not create the \(name)."
+        }
+    }
+}
+
+/// Mirrors `EyeUniforms` in Shaders.metal.
+private struct EyeUniforms {
+    var projection: simd_float4x4
+    var eyeFromWorld: simd_float4x4
+    var eyeFromHead: simd_float4x4
+    var params: SIMD4<Float>
+}
+
+/// Mirrors `DistortUniforms` in Shaders.metal.
+private struct DistortUniforms {
+    var lens: SIMD4<Float>
+    var frustum: SIMD4<Float>
+    var coeffs: SIMD4<Float>
+}
+
+/// Two passes per frame:
+/// 1. Draw the scene once per eye, side by side, into one offscreen texture.
+/// 2. Warp each eye onto its half of the panel to cancel the lens distortion.
+@MainActor
+final class StereoRenderer {
+    static let colorFormat = MTLPixelFormat.bgra8Unorm_srgb
+    private static let depthFormat = MTLPixelFormat.depth32Float
+    private static let samples = 4
+    private static let maxFramesInFlight = 3
+
+    let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let scenePipeline: MTLRenderPipelineState
+    private let distortPipeline: MTLRenderPipelineState
+    private let depthState: MTLDepthStencilState
+    private let vertexBuffer: MTLBuffer
+    private let vertexCount: Int
+    private let inFlight = DispatchSemaphore(value: StereoRenderer.maxFramesInFlight)
+
+    private struct EyeTargets {
+        let width: Int, height: Int // one eye
+        let color: MTLTexture, multisample: MTLTexture, depth: MTLTexture
+    }
+    private var targets: EyeTargets?
+
+    var onGPUTime: (@MainActor (Double) -> Void)?
+
+    init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+        guard let device else { throw RendererError.noMetal }
+        guard let queue = device.makeCommandQueue() else { throw RendererError.resource("command queue") }
+        guard let library = device.makeDefaultLibrary() else { throw RendererError.resource("shader library") }
+        self.device = device
+        self.queue = queue
+
+        let scene = MTLRenderPipelineDescriptor()
+        scene.label = "Scene"
+        scene.vertexFunction = library.makeFunction(name: "sceneVertex")
+        scene.fragmentFunction = library.makeFunction(name: "sceneFragment")
+        scene.colorAttachments[0].pixelFormat = Self.colorFormat
+        scene.depthAttachmentPixelFormat = Self.depthFormat
+        scene.rasterSampleCount = Self.samples
+        scenePipeline = try device.makeRenderPipelineState(descriptor: scene)
+
+        let distort = MTLRenderPipelineDescriptor()
+        distort.label = "Lens distortion"
+        distort.vertexFunction = library.makeFunction(name: "distortVertex")
+        distort.fragmentFunction = library.makeFunction(name: "distortFragment")
+        distort.colorAttachments[0].pixelFormat = Self.colorFormat
+        distortPipeline = try device.makeRenderPipelineState(descriptor: distort)
+
+        let depth = MTLDepthStencilDescriptor()
+        depth.depthCompareFunction = .lessEqual
+        depth.isDepthWriteEnabled = true
+        guard let depthState = device.makeDepthStencilState(descriptor: depth) else {
+            throw RendererError.resource("depth state")
+        }
+        self.depthState = depthState
+
+        let vertices = CalibrationScene.build().vertices
+        guard let buffer = device.makeBuffer(
+            bytes: vertices, length: vertices.count * MemoryLayout<SceneVertex>.stride,
+            options: .storageModeShared) else { throw RendererError.resource("vertex buffer") }
+        vertexBuffer = buffer
+        vertexCount = vertices.count
+    }
+
+    func draw(in view: MTKView, optics: StereoOptics, head: simd_quatf, dwell: Float, scale: Float) {
+        inFlight.wait()
+        guard let commands = queue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
+        let semaphore = inFlight
+        let report = onGPUTime
+        commands.addCompletedHandler { buffer in
+            semaphore.signal()
+            let time = buffer.gpuEndTime - buffer.gpuStartTime
+            DispatchQueue.main.async { report?(time) }
+        }
+        // The drawable is requested as late as possible, after the eye pass is encoded.
+        if encodeEyes(commands, optics: optics, head: head, dwell: dwell, scale: scale),
+           let drawable = view.currentDrawable {
+            encodeDistortion(commands, optics: optics, output: drawable.texture)
+            commands.present(drawable)
+        }
+        commands.commit()
+    }
+
+    /// Runs the same two passes into a texture the CPU can read. Used by the tests.
+    func snapshot(optics: StereoOptics, head: simd_quatf, scale: Float = 1) throws -> MTLTexture {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: Self.colorFormat, width: Int(optics.display.widthPx),
+            height: Int(optics.display.heightPx), mipmapped: false)
+        desc.usage = [.renderTarget, .shaderRead]
+        desc.storageMode = .shared
+        guard let output = device.makeTexture(descriptor: desc), let commands = queue.makeCommandBuffer(),
+              encodeEyes(commands, optics: optics, head: head, dwell: 0, scale: scale)
+        else { throw RendererError.resource("snapshot") }
+        encodeDistortion(commands, optics: optics, output: output)
+        commands.commit()
+        commands.waitUntilCompleted()
+        if let error = commands.error { throw error }
+        return output
+    }
+
+    private func encodeEyes(_ commands: MTLCommandBuffer, optics: StereoOptics, head: simd_quatf,
+                            dwell: Float, scale: Float) -> Bool {
+        let size = optics.eyeTextureSize(scale: scale)
+        guard let targets = eyeTargets(width: size.width, height: size.height) else { return false }
+
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = targets.multisample
+        pass.colorAttachments[0].resolveTexture = targets.color
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0.0035, green: 0.004, blue: 0.009, alpha: 1)
+        pass.depthAttachment.texture = targets.depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .dontCare
+        pass.depthAttachment.clearDepth = 1
+        guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
+        encoder.label = "Eyes"
+        encoder.setRenderPipelineState(scenePipeline)
+        encoder.setDepthStencilState(depthState)
+        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+
+        let floorToEyes = simd_float4x4.translation(SIMD3(0, -CalibrationScene.eyeHeight, 0))
+        let headFromWorld = simd_float4x4(head.inverse) * floorToEyes
+        for eye in Eye.allCases {
+            let x = eye.rawValue * targets.width
+            encoder.setViewport(MTLViewport(originX: Double(x), originY: 0, width: Double(targets.width),
+                                            height: Double(targets.height), znear: 0, zfar: 1))
+            encoder.setScissorRect(MTLScissorRect(x: x, y: 0, width: targets.width, height: targets.height))
+            let eyeFromHead = optics.eyeFromHead(eye)
+            var uniforms = EyeUniforms(projection: optics.projection(eye),
+                                       eyeFromWorld: eyeFromHead * headFromWorld,
+                                       eyeFromHead: eyeFromHead,
+                                       params: SIMD4(dwell, 0, 0, 0))
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<EyeUniforms>.stride, index: 1)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<EyeUniforms>.stride, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
+        }
+        encoder.endEncoding()
+        return true
+    }
+
+    private func encodeDistortion(_ commands: MTLCommandBuffer, optics: StereoOptics, output: MTLTexture) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = output
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        guard let targets, let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+        encoder.label = "Lens distortion"
+        encoder.setRenderPipelineState(distortPipeline)
+        encoder.setFragmentTexture(targets.color, index: 0)
+
+        let half = output.width / 2
+        for eye in Eye.allCases {
+            let x = eye.rawValue * half
+            encoder.setViewport(MTLViewport(originX: Double(x), originY: 0, width: Double(half),
+                                            height: Double(output.height), znear: 0, zfar: 1))
+            encoder.setScissorRect(MTLScissorRect(x: x, y: 0, width: half, height: output.height))
+            let c = optics.lensCenterPx(eye), f = optics.frustum(eye)
+            var uniforms = DistortUniforms(
+                lens: SIMD4(c.x, c.y, optics.pixelsPerTangent, Float(eye.rawValue)),
+                frustum: SIMD4(f.left, f.top, f.width, f.height),
+                coeffs: SIMD4(optics.settings.k1, optics.settings.k2, 0, 0))
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<DistortUniforms>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+        encoder.endEncoding()
+    }
+
+    private func eyeTargets(width: Int, height: Int) -> EyeTargets? {
+        if let targets, targets.width == width, targets.height == height { return targets }
+
+        func texture(_ format: MTLPixelFormat, multisampled: Bool) -> MTLTexture? {
+            let d = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: format, width: width * 2, height: height, mipmapped: false)
+            d.storageMode = .private
+            d.usage = multisampled ? .renderTarget : [.renderTarget, .shaderRead]
+            if multisampled {
+                d.textureType = .type2DMultisample
+                d.sampleCount = Self.samples
+                #if !targetEnvironment(simulator)
+                d.storageMode = .memoryless // lives only in tile memory
+                #endif
+            }
+            return device.makeTexture(descriptor: d)
+        }
+        guard let color = texture(Self.colorFormat, multisampled: false),
+              let multisample = texture(Self.colorFormat, multisampled: true),
+              let depth = texture(Self.depthFormat, multisampled: true) else { return nil }
+        let made = EyeTargets(width: width, height: height, color: color, multisample: multisample, depth: depth)
+        targets = made
+        return made
+    }
+}

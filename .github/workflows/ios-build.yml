@@ -1,0 +1,125 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # enables pipefail, so a failed xcodebuild fails the step
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  NSUnbufferedIO: "YES"
+
+jobs:
+  simulator:
+    name: Test and simulator build
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      DEVICE: iPhone 16
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve dependencies
+        run: |
+          xcodebuild -version
+          xcodebuild -resolvePackageDependencies -project SpatialOS.xcodeproj -scheme SpatialOS
+          mkdir -p build/logs build/screenshots
+      - name: Unit and render tests
+        env:
+          TEST_RUNNER_SNAPSHOT_DIR: ${{ github.workspace }}/build/screenshots
+        run: |
+          xcodebuild test -project SpatialOS.xcodeproj -scheme SpatialOS \
+            -destination "platform=iOS Simulator,name=$DEVICE,OS=18.5" \
+            -derivedDataPath build/dd -resultBundlePath build/logs/tests.xcresult \
+            -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee build/logs/test.log
+      - name: Launch in VR and take a screenshot
+        run: |
+          app=build/dd/Build/Products/Debug-iphonesimulator/SpatialOS.app
+          udid=$(xcrun simctl list devices "iOS 18.5" available -j | jq -r --arg n "$DEVICE" '[.devices[][] | select(.name == $n)][0].udid')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl launch "$udid" "$id" -startVR YES
+          sleep 12
+          xcrun simctl io "$udid" screenshot build/screenshots/app-in-vr.png
+          # Fails if the app crashed after launch.
+          xcrun simctl spawn "$udid" launchctl list | grep "$id"
+          ditto -c -k --keepParent "$app" build/SpatialOS-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-build
+          path: |
+            build/SpatialOS-simulator.zip
+            build/screenshots
+            build/logs
+          if-no-files-found: warn
+
+  device-unsigned:
+    name: Device build (unsigned, not installable as is)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPhone
+        run: |
+          mkdir -p build/logs build/Payload
+          xcodebuild build -project SpatialOS.xcodeproj -scheme SpatialOS -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO | tee build/logs/device.log
+          cp -R build/dd/Build/Products/Release-iphoneos/SpatialOS.app build/Payload/
+          cd build && zip -qry SpatialOS-UNSIGNED.ipa Payload
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-unsigned
+          path: |
+            build/SpatialOS-UNSIGNED.ipa
+            build/logs
+
+  device-signed:
+    name: Signed IPA (only with signing secrets)
+    if: github.event_name != 'pull_request'
+    needs: simulator
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      HAS_SIGNING: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_PROVISIONING_PROFILE_BASE64 != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_BUNDLE_IDENTIFIER != '' }}
+    steps:
+      - name: Report missing signing
+        if: env.HAS_SIGNING != 'true'
+        run: echo "::notice::Signing secrets are not all set, so no signed IPA was built."
+      - uses: actions/checkout@v4
+        if: env.HAS_SIGNING == 'true'
+      - name: Archive and export
+        if: env.HAS_SIGNING == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUNDLE_ID: ${{ secrets.APPLE_BUNDLE_IDENTIFIER }}
+        run: bash ci/export-signed.sh
+      - name: Remove signing material
+        if: always() && env.HAS_SIGNING == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP"/certificate.p12 "$RUNNER_TEMP"/profile.*
+      - uses: actions/upload-artifact@v4
+        if: always() && env.HAS_SIGNING == 'true'
+        with:
+          name: device-signed
+          path: |
+            build/export/*.ipa
+            build/logs

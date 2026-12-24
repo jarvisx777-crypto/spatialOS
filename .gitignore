@@ -1,0 +1,11 @@
+.DS_Store
+build/
+DerivedData/
+xcuserdata/
+*.xcresult
+*.ipa
+# Secrets never belong in this repository
+.env*
+*.p12
+*.cer
+*.mobileprovision

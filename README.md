@@ -1,0 +1,31 @@
+# Spatial OS
+
+Native iPhone VR for a two-lens phone headset. Swift, SwiftUI, Metal and CoreMotion, with no third-party packages. Target device: iPhone 14, iOS 17 or later.
+
+## Status
+
+| Milestone | State |
+|---|---|
+| 1. Stereo renderer, head tracking, recenter, calibration, CI | Written; see the latest Actions run for build and test results. Not yet tried on a phone |
+| 2. Rear-camera hands, gestures, gaze cursor | Planned next |
+| 3-8. Game engine, games, launcher, browser, cinema, release | Planned |
+
+## Building
+
+Xcode doesn't run on Windows, so GitHub Actions builds every push to `main`. Artifacts:
+
+- `simulator-build`: simulator app, test logs, and real rendered frames in `screenshots/`.
+- `device-unsigned`: compiled for iPhone but unsigned. **It won't install until it is signed.**
+- `device-signed`: an installable IPA, built only when all five signing secrets are set.
+
+Signing secrets: `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID`, `APPLE_BUNDLE_IDENTIFIER`. These need a paid Apple Developer membership, and the phone must be registered in the profile.
+
+With a free Apple account you can re-sign the unsigned IPA from Windows using a sideloading tool, which is third-party software that asks for your Apple login. Apps signed this way stop opening after 7 days and must be signed again.
+
+## In the headset
+
+- Tap the screen, or look down at the ring around your feet for 1.5 seconds, to recenter.
+- The exit button is at the bottom, between the lenses.
+- Tracking is rotation only (3DoF). Leaning and walking are not detected.
+
+New Swift, Metal or asset files placed under `SpatialOS/` join the build automatically.
