@@ -35,7 +35,7 @@ final class VRWorld {
     private(set) var wantsExit = false
     var wantsRecenter = false
 
-    init(games: [GameModule] = [BasketballGame(), ReflexGame()], records: RecordStore = RecordStore()) {
+    init(games: [GameModule] = [BasketballGame(), ReflexGame(), TennisGame(), CricketGame(), BoxingGame()], records: RecordStore = RecordStore()) {
         self.games = games
         self.records = records
     }
@@ -49,11 +49,17 @@ final class VRWorld {
         }
         switch screen {
         case .home:
-            let spread = Float(games.count - 1) / 2
-            return games.enumerated().map { i, g in
-                Button(id: "game.\(i)", label: g.title, center: SIMD3((Float(i) - spread) * 1.6, 1.7, -3),
-                       size: SIMD2(1.45, 0.75))
-            } + [row("recenter", "Recenter", -0.7, 0.85), row("exit", "Exit VR", 0.7, 0.85)]
+            var cards: [Button] = []
+            for (section, y) in [(GameSection.sports, Float(1.9)), (.action, 1.35)] {
+                let row = games.indices.filter { games[$0].section == section }
+                let spread = Float(row.count - 1) / 2
+                for (column, i) in row.enumerated() {
+                    cards.append(Button(id: "game.\(i)", label: games[i].title,
+                                        center: SIMD3((Float(column) - spread) * 1.4, y, -3),
+                                        size: SIMD2(1.3, 0.45)))
+                }
+            }
+            return cards + [row("recenter", "Recenter", -0.7, 0.85), row("exit", "Exit VR", 0.7, 0.85)]
         case .setup:
             guard let game else { return [] }
             let spread = Float(game.modes.count - 1) / 2
@@ -98,7 +104,8 @@ final class VRWorld {
             return []
         }
 
-        if input.pause || input.cancel { back(pause: input.pause) }
+        let gestureIsAMove = screen == .playing && game?.usesHandShapes == true && input.source == .hand
+        if input.pause || input.cancel, !gestureIsAMove { back(pause: input.pause) }
         if screen == .setup, let game, let swipe = input.swipe, swipe == .left || swipe == .right {
             let step = swipe == .right ? 1 : game.modes.count - 1
             modeIndex = (modeIndex + step) % game.modes.count
@@ -186,7 +193,8 @@ final class VRWorld {
             game.draw(into: &c)
             var hud = ["Score \(game.score)"]
             if let d = mode.duration { hud.append("Time \(max(0, Int((d - elapsed).rounded(.up))))") }
-            if let a = mode.attempts { hud.append("Shot \(min(game.attempts + 1, a)) of \(a)") }
+            if let a = mode.attempts { hud.append("\(game.attemptName) \(max(1, min(game.attempts, a))) of \(a)") }
+            if let status = game.status { c.text(status, SIMD3(-1.9, 2.28, -2.7), 0.14, color: accent) }
             c.text(hud.joined(separator: "    "), SIMD3(-1.9, 2.5, -2.7), 0.17)
         case .paused:
             c.text("Paused", SIMD3(0, 2.4, -3), 0.26)

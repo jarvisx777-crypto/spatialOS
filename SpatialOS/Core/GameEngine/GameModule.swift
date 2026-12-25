@@ -16,10 +16,19 @@ struct GameMode: Equatable {
 
 enum GameEvent: Equatable { case throwBall, bounce, score, miss, finished }
 
+enum GameSection { case sports, action }
+
 /// One game's rules and drawing. The lifecycle, clock, pause, results and records are shared and
 /// live in `VRWorld`.
 protocol GameModule: AnyObject {
     var title: String { get }
+    var section: GameSection { get }
+    /// Extra scoreboard text.
+    var status: String? { get }
+    /// What one attempt is called on the scoreboard.
+    var attemptName: String { get }
+    /// True if fists and open palms are game moves, so they must not pause or go back.
+    var usesHandShapes: Bool { get }
     var tutorial: [String] { get }
     var modes: [GameMode] { get }
     var score: Int { get }
@@ -31,6 +40,12 @@ protocol GameModule: AnyObject {
     func reset(mode: GameMode, difficulty: Difficulty)
     func update(_ input: InputFrame, dt: Float) -> [GameEvent]
     func draw(into canvas: inout Canvas)
+}
+
+extension GameModule {
+    var status: String? { nil }
+    var attemptName: String { "Shot" }
+    var usesHandShapes: Bool { false }
 }
 
 struct GameRecord: Codable, Equatable {

@@ -95,6 +95,13 @@ final class RenderTests: XCTestCase {
         world.press("start")
         _ = world.update(InputFrame(), dt: 0.1)
         try differs("reflex-playing")
+        for (index, name) in [(2, "tennis"), (3, "cricket"), (4, "boxing")] {
+            world.press("quit")
+            world.press("game.\(index)")
+            world.press("start")
+            for _ in 0..<100 { _ = world.update(InputFrame(), dt: 1 / 60) }
+            try differs("\(name)-playing")
+        }
     }
 
     func testTurningChangesTheView() throws {

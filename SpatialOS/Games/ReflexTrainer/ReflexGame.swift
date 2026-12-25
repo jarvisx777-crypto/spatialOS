@@ -3,6 +3,7 @@ import simd
 /// Hit each target before it disappears.
 final class ReflexGame: GameModule {
     let title = "Reflex Trainer"
+    let section = GameSection.action
     let tutorial = [
         "Point at a target and pinch before it fades.",
         "Gaze only: keep looking at it for a moment.",

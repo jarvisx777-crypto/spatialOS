@@ -18,6 +18,8 @@ struct InputFrame {
     var pause = false
     var cancel = false
     var swipe: SwipeDirection?
+    var handShape = HandShape.other
+    var guardHeld = false
 }
 
 /// Merges controller, hand and gaze. A lost hand falls back to gaze on the same frame.
@@ -28,6 +30,7 @@ struct InputRouter {
         var primary = false
         var cancel = false
         var pause = false
+        var guardHeld = false
     }
 
     mutating func merge(head: simd_quatf, hand: HandState, controller: Controller?) -> InputFrame {
@@ -46,6 +49,7 @@ struct InputRouter {
             frame.pause = hand.palmHeld
             frame.cancel = hand.fistHeld
             frame.swipe = hand.swipe
+            frame.handShape = hand.shape
         } else if controller != nil {
             frame.source = .controller
         }
@@ -55,6 +59,7 @@ struct InputRouter {
             frame.primaryEnded = frame.primaryEnded || (!down && controllerWasDown)
             frame.pause = frame.pause || controller.pause
             frame.cancel = frame.cancel || controller.cancel
+            frame.guardHeld = controller.guardHeld
         }
         return frame
     }
@@ -74,6 +79,7 @@ final class ControllerReader {
             cancelWasDown = cancel
         }
         return .init(primary: pad.buttonA.isPressed || pad.rightTrigger.isPressed,
-                     cancel: cancel && !cancelWasDown, pause: pause && !pauseWasDown)
+                     cancel: cancel && !cancelWasDown, pause: pause && !pauseWasDown,
+                     guardHeld: pad.leftTrigger.isPressed)
     }
 }

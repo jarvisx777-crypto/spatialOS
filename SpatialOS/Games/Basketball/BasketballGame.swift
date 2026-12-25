@@ -4,6 +4,7 @@ import simd
 /// holding your head still releases the shot.
 final class BasketballGame: GameModule {
     let title = "Basketball"
+    let section = GameSection.sports
     let tutorial = [
         "Point at the hoop. Pinch and hold to charge,",
         "then let go while the marker is in the green.",

@@ -132,3 +132,24 @@ jobs:
           path: |
             build/export/*.ipa
             build/logs
+
+  release:
+    name: Publish IPA download
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [simulator, device-unsigned] # nothing is published unless the tests pass
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: device-unsigned
+      - name: Replace the "latest" prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest SpatialOS-UNSIGNED.ipa --target "$GITHUB_SHA" --prerelease \
+            --title "Latest test build (unsigned)" \
+            --notes "Built from $GITHUB_SHA. Unsigned: it must be signed before an iPhone will install it. See the README."

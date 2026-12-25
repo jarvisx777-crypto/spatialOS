@@ -147,6 +147,66 @@ final class BasketballTests: XCTestCase {
     }
 }
 
+final class SportTests: XCTestCase {
+    /// Plays for up to `seconds`, pointing wherever `aim` says.
+    private func play(_ game: GameModule, seconds: Int, source: InputFrame.Source = .gaze,
+                      aim: () -> SIMD3<Float>) {
+        for _ in 0..<(seconds * 60) where !game.isComplete {
+            _ = game.update(input(towards: aim(), source: source), dt: 1 / 60)
+        }
+    }
+
+    func testTennisOpponentWinsIfYouNeverSwing() {
+        let game = TennisGame()
+        game.reset(mode: game.modes[0], difficulty: .normal)
+        play(game, seconds: 60) { SIMD3(5, 1.6, -1) }
+        XCTAssertTrue(game.isComplete)
+        XCTAssertEqual(game.cpuScore, TennisGame.pointsToWin)
+        XCTAssertEqual(game.score, 0)
+    }
+
+    func testTennisRalliesWhenTheRacketFollowsTheBall() {
+        let game = TennisGame()
+        game.reset(mode: game.modes[1], difficulty: .easy)
+        play(game, seconds: 30) { game.ball?.position ?? SIMD3(0, 1, -1.2) }
+        XCTAssertGreaterThan(game.hits, 3)
+    }
+
+    func testCricketOverEndsAndTimedShotsScore() {
+        let game = CricketGame()
+        game.reset(mode: game.modes[0], difficulty: .normal)
+        play(game, seconds: 40) { SIMD3(5, 1.6, -1) }
+        XCTAssertTrue(game.isComplete)
+        XCTAssertEqual(game.score, 0)
+        game.reset(mode: game.modes[2], difficulty: .easy)
+        play(game, seconds: 40) {
+            guard let ball = game.ball, !ball.struck else { return SIMD3(0, 1, -0.8) }
+            return ball.position
+        }
+        XCTAssertGreaterThan(game.hits, 3)
+        XCTAssertGreaterThan(game.score + game.wickets, 0)
+    }
+
+    func testBoxingPunchesLandAndUnguardedAttacksHurt() {
+        let game = BoxingGame()
+        game.reset(mode: game.modes[0], difficulty: .normal)
+        play(game, seconds: 8) { BoxingGame.pads[game.pad] }
+        XCTAssertGreaterThan(game.hits, 3)
+        XCTAssertLessThan(game.opponentHealth, 100)
+        XCTAssertLessThan(game.health, 100)
+    }
+
+    func testBoxingGuardBlocks() {
+        let game = BoxingGame()
+        game.reset(mode: game.modes[0], difficulty: .hard)
+        var guarded = InputFrame()
+        guarded.source = .hand
+        guarded.handShape = .openPalm
+        for _ in 0..<1200 { _ = game.update(guarded, dt: 1 / 60) }
+        XCTAssertEqual(game.health, 100)
+    }
+}
+
 final class WorldTests: XCTestCase {
     private var defaults: UserDefaults!
     private var world: VRWorld!
@@ -172,6 +232,18 @@ final class WorldTests: XCTestCase {
     func testEveryButtonCanBePointedAtWithoutOverlap() {
         world.press("game.0")
         let buttons = world.buttons()
+        for b in buttons {
+            let hits = buttons.filter { other in
+                guard let p = rayHit(simd_normalize(b.center - InputFrame.eye), center: other.center) else { return false }
+                return abs(p.x) <= other.size.x / 2 && abs(p.y) <= other.size.y / 2
+            }
+            XCTAssertEqual(hits.map(\.id), [b.id])
+        }
+    }
+
+    func testHomeOffersEveryGameWithoutOverlap() {
+        let buttons = world.buttons()
+        XCTAssertEqual(buttons.filter { $0.id.hasPrefix("game.") }.count, world.games.count)
         for b in buttons {
             let hits = buttons.filter { other in
                 guard let p = rayHit(simd_normalize(b.center - InputFrame.eye), center: other.center) else { return false }
