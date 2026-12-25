@@ -78,6 +78,32 @@ fragment float4 sceneFragment(SceneOut in [[stage_in]], constant EyeUniforms &u 
     return float4(mix(c, kFog, fog), 1);
 }
 
+// Mirrors `LabelVertex` in StereoRenderer.swift.
+struct LabelVertex {
+    float4 position;
+    float4 uv;
+    float4 color;
+};
+
+struct LabelOut {
+    float4 position [[position]];
+    float2 uv;
+    float3 color;
+};
+
+vertex LabelOut labelVertex(uint id [[vertex_id]],
+                            const device LabelVertex *vertices [[buffer(0)]],
+                            constant EyeUniforms &u [[buffer(1)]]) {
+    LabelVertex v = vertices[id];
+    return { u.projection * u.eyeFromWorld * float4(v.position.xyz, 1), v.uv.xy, v.color.rgb };
+}
+
+fragment float4 labelFragment(LabelOut in [[stage_in]], texture2d<float> glyphs [[texture(0)]]) {
+    constexpr sampler linearSampler(filter::linear, address::clamp_to_edge);
+    float coverage = glyphs.sample(linearSampler, in.uv).r;
+    return float4(in.color * coverage, coverage); // premultiplied
+}
+
 struct FullscreenOut { float4 position [[position]]; };
 
 vertex FullscreenOut distortVertex(uint id [[vertex_id]]) {

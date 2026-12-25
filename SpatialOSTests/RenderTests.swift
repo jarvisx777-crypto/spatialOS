@@ -18,9 +18,10 @@ final class RenderTests: XCTestCase {
 
     private let optics = StereoOptics(settings: VRSettings(), display: .iPhone14)
 
-    private func render(_ head: simd_quatf, name: String) throws -> Frame {
+    private func render(_ head: simd_quatf, name: String, scene: SceneKind = .calibration,
+                        canvas: Canvas = Canvas()) throws -> Frame {
         try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "No Metal device on this machine")
-        let texture = try StereoRenderer().snapshot(optics: optics, head: head)
+        let texture = try StereoRenderer().snapshot(optics: optics, head: head, scene: scene, canvas: canvas)
         var frame = Frame(width: texture.width, height: texture.height,
                           bytes: [UInt8](repeating: 0, count: texture.width * texture.height * 4))
         texture.getBytes(&frame.bytes, bytesPerRow: texture.width * 4,
@@ -72,6 +73,28 @@ final class RenderTests: XCTestCase {
             let x = Int(c.x + perceived * optics.pixelsPerTangent) // distortion is negligible here
             XCTAssertGreaterThan(f.luma(x, Int(c.y)), 600, "\(eye)")
         }
+    }
+
+    func testMenuAndGamesDrawTextAndGeometry() throws {
+        let world = VRWorld(records: RecordStore(defaults: try XCTUnwrap(UserDefaults(suiteName: "RenderTests"))))
+        let empty = try render(ahead, name: "room", scene: .home)
+        func differs(_ name: String) throws {
+            let f = try render(ahead, name: name, scene: .home, canvas: world.draw(status: "Hand tracking on"))
+            let changed = stride(from: 0, to: f.bytes.count, by: 404).filter {
+                abs(Int(f.bytes[$0]) - Int(empty.bytes[$0])) > 20
+            }.count
+            XCTAssertGreaterThan(changed, f.bytes.count / 404 / 200, name)
+        }
+        try differs("menu")
+        world.press("game.0")
+        try differs("basketball-setup")
+        world.press("start")
+        try differs("basketball-playing")
+        world.press("quit")
+        world.press("game.1")
+        world.press("start")
+        _ = world.update(InputFrame(), dt: 0.1)
+        try differs("reflex-playing")
     }
 
     func testTurningChangesTheView() throws {

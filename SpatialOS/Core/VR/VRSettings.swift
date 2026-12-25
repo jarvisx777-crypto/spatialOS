@@ -25,6 +25,16 @@ struct VRSettings: Codable, Equatable {
     // Performance
     var renderScale: Float = 1
 
+    // Hands and sound
+    var handTracking = true
+    /// The main camera is the default; try ultra wide if your hands leave the frame.
+    var ultraWideCamera = false
+    var rightHanded = true
+    var pinchThreshold: Float = 0.28
+    /// Above 1, small hand movements travel further.
+    var cursorGain: Float = 1
+    var volume: Float = 0.7
+
     enum Limits {
         static let ipd: ClosedRange<Float> = 52...74
         static let lensSeparation: ClosedRange<Float> = 52...72
@@ -36,6 +46,9 @@ struct VRSettings: Codable, Equatable {
         static let sensitivity: ClosedRange<Float> = 0.5...2
         static let smoothing: ClosedRange<Float> = 0...1
         static let renderScale: ClosedRange<Float> = 0.5...1
+        static let pinch: ClosedRange<Float> = 0.18...0.45
+        static let cursorGain: ClosedRange<Float> = 1...2
+        static let volume: ClosedRange<Float> = 0...1
     }
 
     func clamped() -> VRSettings {
@@ -50,6 +63,9 @@ struct VRSettings: Codable, Equatable {
         s.turnSensitivity = turnSensitivity.clamped(to: Limits.sensitivity)
         s.smoothing = smoothing.clamped(to: Limits.smoothing)
         s.renderScale = renderScale.clamped(to: Limits.renderScale)
+        s.pinchThreshold = pinchThreshold.clamped(to: Limits.pinch)
+        s.cursorGain = cursorGain.clamped(to: Limits.cursorGain)
+        s.volume = volume.clamped(to: Limits.volume)
         return s
     }
 

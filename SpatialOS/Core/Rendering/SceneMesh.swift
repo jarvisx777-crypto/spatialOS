@@ -39,6 +39,22 @@ struct SceneMesh {
         }
     }
 
+    mutating func sphere(center c: SIMD3<Float>, radius: Float, color: SIMD3<Float>) {
+        let rows = 10, columns = 16
+        func vertex(_ i: Int, _ j: Int) -> SceneVertex {
+            let a = Float(i) / Float(rows) * .pi, b = Float(j) / Float(columns) * 2 * .pi
+            let n = SIMD3(sin(a) * cos(b), cos(a), sin(a) * sin(b))
+            return SceneVertex(position: SIMD4(c + n * radius, SceneMaterial.lit.rawValue),
+                               normal: SIMD4(n, 0), color: SIMD4(color, 1))
+        }
+        for i in 0..<rows {
+            for j in 0..<columns {
+                let a = vertex(i, j), b = vertex(i + 1, j), d = vertex(i, j + 1), e = vertex(i + 1, j + 1)
+                vertices += [a, b, e, a, e, d]
+            }
+        }
+    }
+
     /// Flat ring spanned by `u` and `v`.
     mutating func ring(center c: SIMD3<Float>, inner: Float, outer: Float,
                        u: SIMD3<Float>, v: SIMD3<Float>, segments: Int = 48,
@@ -55,12 +71,14 @@ struct SceneMesh {
     }
 }
 
+enum SceneKind: CaseIterable { case home, calibration }
+
 enum CalibrationScene {
     static let eyeHeight: Float = 1.6
     /// Distances of the paired depth posts, in metres.
     static let postDistances: [Float] = [1, 2, 4, 8]
 
-    static func build() -> SceneMesh {
+    static func build(_ kind: SceneKind = .calibration) -> SceneMesh {
         let blue = SIMD3<Float>(0.08, 0.3, 1.0)
         let violet = SIMD3<Float>(0.36, 0.12, 0.95)
         let graphite = SIMD3<Float>(0.09, 0.1, 0.13)
@@ -71,6 +89,20 @@ enum CalibrationScene {
                color: SIMD3(0.007, 0.008, 0.014), material: .floor)
         m.ring(center: SIMD3(0, 0.01, 0), inner: 0.8, outer: 0.88,
                u: SIMD3(1, 0, 0), v: SIMD3(0, 0, -1), color: blue, material: .dwellRing)
+
+        // Columns all around, so turning in any direction has a reference. Blue ahead, violet behind.
+        for i in 0..<16 {
+            let a = (Float(i) + 0.5) / 16 * 2 * .pi
+            let p = SIMD3(sin(a) * 10, 0, -cos(a) * 10)
+            let accent = simd_mix(violet, blue, SIMD3(repeating: (cos(a) + 1) / 2))
+            m.box(center: p + SIMD3(0, 2.4, 0), size: SIMD3(0.5, 4.8, 0.5), color: graphite)
+            m.box(center: p * 0.972 + SIMD3(0, 2.4, 0), size: SIMD3(0.04, 4.2, 0.04), color: accent, emissive: 1)
+        }
+
+        // Head-locked gaze dot.
+        m.ring(center: SIMD3(0, 0, -2), inner: 0, outer: 0.01, u: SIMD3(1, 0, 0), v: SIMD3(0, 1, 0),
+               segments: 24, color: SIMD3(0.9, 0.95, 1), material: .reticle)
+        guard kind == .calibration else { return m }
 
         // Flat lattice 3 m ahead: straight bars make wrong lens correction obvious.
         let z: Float = -3
@@ -94,19 +126,6 @@ enum CalibrationScene {
                       color: side < 0 ? blue : violet, emissive: 1)
             }
         }
-
-        // Columns all around, so turning in any direction has a reference. Blue ahead, violet behind.
-        for i in 0..<16 {
-            let a = (Float(i) + 0.5) / 16 * 2 * .pi
-            let p = SIMD3(sin(a) * 10, 0, -cos(a) * 10)
-            let accent = simd_mix(violet, blue, SIMD3(repeating: (cos(a) + 1) / 2))
-            m.box(center: p + SIMD3(0, 2.4, 0), size: SIMD3(0.5, 4.8, 0.5), color: graphite)
-            m.box(center: p * 0.972 + SIMD3(0, 2.4, 0), size: SIMD3(0.04, 4.2, 0.04), color: accent, emissive: 1)
-        }
-
-        // Head-locked gaze dot.
-        m.ring(center: SIMD3(0, 0, -2), inner: 0, outer: 0.01, u: SIMD3(1, 0, 0), v: SIMD3(0, 1, 0),
-               segments: 24, color: SIMD3(0.9, 0.95, 1), material: .reticle)
         return m
     }
 }

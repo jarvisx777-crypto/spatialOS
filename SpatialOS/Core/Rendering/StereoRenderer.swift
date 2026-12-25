@@ -27,6 +27,13 @@ private struct DistortUniforms {
     var coeffs: SIMD4<Float>
 }
 
+/// Mirrors `LabelVertex` in Shaders.metal.
+private struct LabelVertex {
+    var position: SIMD4<Float>
+    var uv: SIMD4<Float>
+    var color: SIMD4<Float>
+}
+
 /// Two passes per frame:
 /// 1. Draw the scene once per eye, side by side, into one offscreen texture.
 /// 2. Warp each eye onto its half of the panel to cancel the lens distortion.
@@ -42,8 +49,14 @@ final class StereoRenderer {
     private let scenePipeline: MTLRenderPipelineState
     private let distortPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
-    private let vertexBuffer: MTLBuffer
-    private let vertexCount: Int
+    private let labelPipeline: MTLRenderPipelineState
+    private let labelDepthState: MTLDepthStencilState
+    private let sceneBuffers: [SceneKind: (buffer: MTLBuffer, count: Int)]
+    /// One per frame in flight, so the CPU never overwrites what the GPU is reading.
+    private let dynamicBuffers: [MTLBuffer]
+    private var dynamicIndex = 0
+    private static let maxDynamicVertices = 60_000
+    private let text: TextTextures
     private let inFlight = DispatchSemaphore(value: StereoRenderer.maxFramesInFlight)
 
     private struct EyeTargets {
@@ -85,15 +98,44 @@ final class StereoRenderer {
         }
         self.depthState = depthState
 
-        let vertices = CalibrationScene.build().vertices
-        guard let buffer = device.makeBuffer(
-            bytes: vertices, length: vertices.count * MemoryLayout<SceneVertex>.stride,
-            options: .storageModeShared) else { throw RendererError.resource("vertex buffer") }
-        vertexBuffer = buffer
-        vertexCount = vertices.count
+        let label = MTLRenderPipelineDescriptor()
+        label.label = "Text"
+        label.vertexFunction = library.makeFunction(name: "labelVertex")
+        label.fragmentFunction = library.makeFunction(name: "labelFragment")
+        label.colorAttachments[0].pixelFormat = Self.colorFormat
+        label.colorAttachments[0].isBlendingEnabled = true
+        label.colorAttachments[0].sourceRGBBlendFactor = .one
+        label.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        label.depthAttachmentPixelFormat = Self.depthFormat
+        label.rasterSampleCount = Self.samples
+        labelPipeline = try device.makeRenderPipelineState(descriptor: label)
+
+        depth.isDepthWriteEnabled = false
+        guard let labelDepthState = device.makeDepthStencilState(descriptor: depth) else {
+            throw RendererError.resource("text depth state")
+        }
+        self.labelDepthState = labelDepthState
+
+        var scenes: [SceneKind: (buffer: MTLBuffer, count: Int)] = [:]
+        for kind in SceneKind.allCases {
+            let vertices = CalibrationScene.build(kind).vertices
+            guard let buffer = device.makeBuffer(
+                bytes: vertices, length: vertices.count * MemoryLayout<SceneVertex>.stride,
+                options: .storageModeShared) else { throw RendererError.resource("vertex buffer") }
+            scenes[kind] = (buffer, vertices.count)
+        }
+        sceneBuffers = scenes
+        dynamicBuffers = try (0..<StereoRenderer.maxFramesInFlight).map { _ in
+            guard let b = device.makeBuffer(length: StereoRenderer.maxDynamicVertices * MemoryLayout<SceneVertex>.stride,
+                                            options: .storageModeShared)
+            else { throw RendererError.resource("dynamic vertex buffer") }
+            return b
+        }
+        text = TextTextures(device: device)
     }
 
-    func draw(in view: MTKView, optics: StereoOptics, head: simd_quatf, dwell: Float, scale: Float) {
+    func draw(in view: MTKView, optics: StereoOptics, head: simd_quatf, dwell: Float, scale: Float,
+              scene: SceneKind, canvas: Canvas) {
         inFlight.wait()
         guard let commands = queue.makeCommandBuffer() else {
             inFlight.signal()
@@ -107,7 +149,8 @@ final class StereoRenderer {
             DispatchQueue.main.async { report?(time) }
         }
         // The drawable is requested as late as possible, after the eye pass is encoded.
-        if encodeEyes(commands, optics: optics, head: head, dwell: dwell, scale: scale),
+        if encodeEyes(commands, optics: optics, head: head, dwell: dwell, scale: scale,
+                      scene: scene, canvas: canvas),
            let drawable = view.currentDrawable {
             encodeDistortion(commands, optics: optics, output: drawable.texture)
             commands.present(drawable)
@@ -116,14 +159,16 @@ final class StereoRenderer {
     }
 
     /// Runs the same two passes into a texture the CPU can read. Used by the tests.
-    func snapshot(optics: StereoOptics, head: simd_quatf, scale: Float = 1) throws -> MTLTexture {
+    func snapshot(optics: StereoOptics, head: simd_quatf, scale: Float = 1,
+                  scene: SceneKind = .calibration, canvas: Canvas = Canvas()) throws -> MTLTexture {
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: Self.colorFormat, width: Int(optics.display.widthPx),
             height: Int(optics.display.heightPx), mipmapped: false)
         desc.usage = [.renderTarget, .shaderRead]
         desc.storageMode = .shared
         guard let output = device.makeTexture(descriptor: desc), let commands = queue.makeCommandBuffer(),
-              encodeEyes(commands, optics: optics, head: head, dwell: 0, scale: scale)
+              encodeEyes(commands, optics: optics, head: head, dwell: 0, scale: scale,
+                         scene: scene, canvas: canvas)
         else { throw RendererError.resource("snapshot") }
         encodeDistortion(commands, optics: optics, output: output)
         commands.commit()
@@ -133,7 +178,7 @@ final class StereoRenderer {
     }
 
     private func encodeEyes(_ commands: MTLCommandBuffer, optics: StereoOptics, head: simd_quatf,
-                            dwell: Float, scale: Float) -> Bool {
+                            dwell: Float, scale: Float, scene: SceneKind, canvas: Canvas) -> Bool {
         let size = optics.eyeTextureSize(scale: scale)
         guard let targets = eyeTargets(width: size.width, height: size.height) else { return false }
 
@@ -149,9 +194,17 @@ final class StereoRenderer {
         pass.depthAttachment.clearDepth = 1
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return false }
         encoder.label = "Eyes"
-        encoder.setRenderPipelineState(scenePipeline)
-        encoder.setDepthStencilState(depthState)
-        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
+        let fixed = sceneBuffers[scene]
+        dynamicIndex = (dynamicIndex + 1) % dynamicBuffers.count
+        let dynamic = dynamicBuffers[dynamicIndex]
+        let dynamicCount = min(canvas.mesh.vertices.count, Self.maxDynamicVertices) / 3 * 3
+        canvas.mesh.vertices.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress, dynamicCount > 0 else { return }
+            dynamic.contents().copyMemory(from: base, byteCount: dynamicCount * MemoryLayout<SceneVertex>.stride)
+        }
+        let labels = canvas.labels.compactMap { label in
+            text.entry(label.text).map { (quad(label, aspect: $0.aspect), $0.texture) }
+        }
 
         let floorToEyes = simd_float4x4.translation(SIMD3(0, -CalibrationScene.eyeHeight, 0))
         let headFromWorld = simd_float4x4(head.inverse) * floorToEyes
@@ -167,10 +220,36 @@ final class StereoRenderer {
                                        params: SIMD4(dwell, 0, 0, 0))
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<EyeUniforms>.stride, index: 1)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<EyeUniforms>.stride, index: 1)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
+            encoder.setRenderPipelineState(scenePipeline)
+            encoder.setDepthStencilState(depthState)
+            if let fixed {
+                encoder.setVertexBuffer(fixed.buffer, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: fixed.count)
+            }
+            if dynamicCount > 0 {
+                encoder.setVertexBuffer(dynamic, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
+            }
+            encoder.setRenderPipelineState(labelPipeline)
+            encoder.setDepthStencilState(labelDepthState)
+            for (vertices, texture) in labels {
+                encoder.setVertexBytes(vertices, length: vertices.count * MemoryLayout<LabelVertex>.stride, index: 0)
+                encoder.setFragmentTexture(texture, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count)
+            }
         }
         encoder.endEncoding()
         return true
+    }
+
+    private func quad(_ label: TextLabel, aspect: Float) -> [LabelVertex] {
+        let axes = facingAxes(label.center)
+        let r = axes.right * (label.height * aspect / 2), u = axes.up * (label.height / 2)
+        func v(_ p: SIMD3<Float>, _ s: Float, _ t: Float) -> LabelVertex {
+            LabelVertex(position: SIMD4(label.center + p, 1), uv: SIMD4(s, t, 0, 0), color: SIMD4(label.color, 1))
+        }
+        let a = v(-r + u, 0, 0), b = v(-r - u, 0, 1), c = v(r - u, 1, 1), d = v(r + u, 1, 0)
+        return [a, b, c, a, c, d]
     }
 
     private func encodeDistortion(_ commands: MTLCommandBuffer, optics: StereoOptics, output: MTLTexture) {

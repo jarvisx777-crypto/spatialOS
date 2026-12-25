@@ -7,8 +7,10 @@ Native iPhone VR for a two-lens phone headset. Swift, SwiftUI, Metal and CoreMot
 | Milestone | State |
 |---|---|
 | 1. Stereo renderer, head tracking, recenter, calibration, CI | Written; see the latest Actions run for build and test results. Not yet tried on a phone |
-| 2. Rear-camera hands, gestures, gaze cursor | Planned next |
-| 3-8. Game engine, games, launcher, browser, cinema, release | Planned |
+| 2. Rear-camera hands, gestures, gaze fallback, controller | Written; needs testing on a phone |
+| 3. Game lifecycle, VR menu, physics, scoring, sound | Written |
+| 4. First games | Basketball and Reflex Trainer written. Tennis, cricket and boxing planned |
+| 5-8. More games, environments, browser, cinema, release | Planned |
 
 ## Building
 
@@ -24,6 +26,9 @@ With a free Apple account you can re-sign the unsigned IPA from Windows using a 
 
 ## In the headset
 
+- Point with your index finger and pinch to select. Without hands, look at a button for 1.2 seconds.
+- Hold an open palm to pause, a fist to go back.
+- A Bluetooth gamepad also works: A selects, B goes back, Menu pauses.
 - Tap the screen, or look down at the ring around your feet for 1.5 seconds, to recenter.
 - The exit button is at the bottom, between the lenses.
 - Tracking is rotation only (3DoF). Leaning and walking are not detected.

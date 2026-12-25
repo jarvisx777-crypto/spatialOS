@@ -21,6 +21,7 @@ struct VRMetalView: UIViewRepresentable {
 /// Creates a session, or explains why it can't, and stops sensors when the app is not in front.
 struct VRSurface: View {
     let settings: VRSettings
+    let scene: SceneKind
     @Binding var session: VRSession?
     @State private var failure: String?
     @State private var lastDrag: CGSize = .zero
@@ -39,7 +40,7 @@ struct VRSurface: View {
         .onAppear {
             guard session == nil else { return }
             do {
-                let made = try VRSession(settings: settings)
+                let made = try VRSession(settings: settings, scene: scene)
                 made.setActive(true)
                 session = made
             } catch {
@@ -65,12 +66,16 @@ struct VRSurface: View {
 
 struct VRScreen: View {
     let settings: VRSettings
+    let scene: SceneKind
     let exit: (FrameStats) -> Void
     @State private var session: VRSession?
 
     var body: some View {
-        VRSurface(settings: settings, session: $session)
+        VRSurface(settings: settings, scene: scene, session: $session)
             .onTapGesture { session?.tracker.recenter() }
+            .onChange(of: session != nil) { _, _ in
+                session?.onExit = { exit(session?.stats ?? FrameStats()) }
+            }
             .overlay(alignment: .bottom) {
                 // Sits on the divider between the lenses, where neither eye sees it.
                 Button { exit(session?.stats ?? FrameStats()) } label: {

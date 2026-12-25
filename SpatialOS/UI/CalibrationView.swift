@@ -9,7 +9,7 @@ struct CalibrationView: View {
     var body: some View {
         HStack(spacing: 24) {
             VStack(spacing: 16) {
-                VRSurface(settings: store.settings, session: $session)
+                VRSurface(settings: store.settings, scene: .calibration, session: $session)
                     .aspectRatio(CGFloat(DisplayMetrics.iPhone14.widthPx / DisplayMetrics.iPhone14.heightPx),
                                  contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -71,11 +71,27 @@ struct CalibrationView: View {
             } header: { Text("Head tracking") } footer: {
                 Text("1× matches your real movement and is the most comfortable. In VR, look down at the ring around your feet to recenter.")
             }
+            Section {
+                toggle("Hand tracking", \.handTracking)
+                toggle("Ultra wide camera", \.ultraWideCamera)
+                toggle("Right handed", \.rightHanded)
+                slider("Pinch distance", \.pinchThreshold, VRSettings.Limits.pinch, decimals: 2)
+                slider("Cursor speed", \.cursorGain, VRSettings.Limits.cursorGain, unit: "×", decimals: 2)
+                slider("Sound volume", \.volume, VRSettings.Limits.volume, decimals: 2)
+            } header: { Text("Hands and sound") } footer: {
+                Text("Make sure your headset leaves the rear camera uncovered.")
+            }
             Section("Performance") {
                 slider("Resolution", \.renderScale, VRSettings.Limits.renderScale, unit: "×", decimals: 2)
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    private func toggle(_ title: String, _ key: WritableKeyPath<VRSettings, Bool>) -> some View {
+        Toggle(title, isOn: Binding(get: { store.settings[keyPath: key] },
+                                    set: { store.settings[keyPath: key] = $0 }))
+            .listRowBackground(Theme.surface)
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<VRSettings, Float>,

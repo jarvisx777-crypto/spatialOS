@@ -10,7 +10,7 @@ struct AboutView: View {
                 Text("Stay seated or keep the space around you clear. Take the headset off if you feel unwell or the phone gets hot.")
             }
             Section("Privacy") {
-                Text("Motion data is used only to draw the scene. Nothing leaves this phone.")
+                Text("Motion data and camera frames are processed on this phone. Frames are never saved or uploaded, and the camera stops when you leave VR or turn hand tracking off.")
             }
             Section("Credits") {
                 Text("Icons: Tabler Icons by Paweł Kuna, MIT License.")
