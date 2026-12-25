@@ -4,6 +4,7 @@ import simd
 final class ReflexGame: GameModule {
     let title = "Reflex Trainer"
     let section = GameSection.action
+    let surroundings = Surroundings.arena
     let tutorial = [
         "Point at a target and pinch before it fades.",
         "Gaze only: keep looking at it for a moment.",
@@ -92,14 +93,17 @@ final class ReflexGame: GameModule {
         for t in targets {
             let axes = facingAxes(t.center)
             let left = max(1 - t.age / lifetime, 0)
-            canvas.mesh.ring(center: t.center, inner: 0, outer: radius * 0.45, u: axes.right, v: axes.up,
-                             segments: 28, color: SIMD3(0.85, 0.9, 1), material: .lit)
-            canvas.mesh.ring(center: t.center, inner: radius * 0.45, outer: radius, u: axes.right, v: axes.up,
-                             segments: 28, color: SIMD3(0.2, 0.3, 1), material: .lit)
+            func disc(_ r: Float, _ offset: Float, _ color: SIMD3<Float>) {
+                canvas.mesh.sphere(center: t.center + axes.normal * offset, radius: r, color: color,
+                                   material: .glossy, rows: 14, columns: 28, scale: SIMD3(1, 1, 0.22))
+            }
+            disc(radius, 0, SIMD3(0.04, 0.08, 0.6))
+            disc(radius * 0.68, 0.03, SIMD3(0.75, 0.78, 0.85))
+            disc(radius * 0.36, 0.055, SIMD3(0.75, 0.03, 0.05))
             // Shrinking outer ring shows the time left.
             let r = radius * (1 + left * 0.6)
-            canvas.mesh.ring(center: t.center, inner: r, outer: r + 0.012, u: axes.right, v: axes.up,
-                             segments: 28, color: SIMD3(0.5, 0.2, 1), material: .lit)
+            canvas.mesh.torus(center: t.center, u: axes.right, v: axes.up, radius: SIMD2(r, r),
+                              thickness: 0.008, color: SIMD3(0.5, 0.25, 1), segments: 30)
         }
     }
 }

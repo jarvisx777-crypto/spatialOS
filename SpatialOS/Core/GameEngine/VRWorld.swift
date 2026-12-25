@@ -25,6 +25,7 @@ final class VRWorld {
     private(set) var elapsed = 0.0
     private(set) var newBest = false
     private(set) var hovered: String?
+    private(set) var homeSurroundings: Surroundings
     private var dwell = DwellTrigger(duration: VRWorld.dwellSeconds)
     /// A button that appears under the gaze must be looked away from before dwell can press it.
     private var blocked: String?
@@ -38,7 +39,11 @@ final class VRWorld {
     init(games: [GameModule] = [BasketballGame(), ReflexGame(), TennisGame(), CricketGame(), BoxingGame()], records: RecordStore = RecordStore()) {
         self.games = games
         self.records = records
+        let saved = records.defaults.string(forKey: VRWorld.surroundingsKey).flatMap { Surroundings(rawValue: $0) }
+        homeSurroundings = saved ?? .night
     }
+
+    private static let surroundingsKey = "vr.surroundings"
 
     private var mode: GameMode? { game.map { $0.modes[modeIndex] } }
 
@@ -59,7 +64,9 @@ final class VRWorld {
                                         size: SIMD2(1.3, 0.45)))
                 }
             }
-            return cards + [row("recenter", "Recenter", -0.7, 0.85), row("exit", "Exit VR", 0.7, 0.85)]
+            return cards + [row("recenter", "Recenter", -1.3, 0.85, width: 0.9),
+                            row("surroundings", "Scene: \(homeSurroundings.title)", 0, 0.85, width: 1.5),
+                            row("exit", "Exit VR", 1.3, 0.85, width: 0.9)]
         case .setup:
             guard let game else { return [] }
             let spread = Float(game.modes.count - 1) / 2
@@ -168,6 +175,11 @@ final class VRWorld {
             // A game left early is not recorded.
             go(.home)
         case "recenter": wantsRecenter = true
+        case "surroundings":
+            let choices = Surroundings.homeChoices
+            let next = (choices.firstIndex(of: homeSurroundings) ?? 0) + 1
+            homeSurroundings = choices[next % choices.count]
+            records.defaults.set(homeSurroundings.rawValue, forKey: Self.surroundingsKey)
         case "exit": wantsExit = true
         default: break
         }
@@ -175,7 +187,8 @@ final class VRWorld {
 
     func draw(status: String) -> Canvas {
         var c = Canvas()
-        let dim = SIMD3<Float>(0.55, 0.6, 0.75), accent = SIMD3<Float>(0.45, 0.68, 1)
+        c.surroundings = screen == .home ? homeSurroundings : game?.surroundings
+        let dim = SIMD3<Float>(0.68, 0.72, 0.85), accent = SIMD3<Float>(0.45, 0.68, 1)
 
         switch screen {
         case .home:
@@ -194,8 +207,8 @@ final class VRWorld {
             var hud = ["Score \(game.score)"]
             if let d = mode.duration { hud.append("Time \(max(0, Int((d - elapsed).rounded(.up))))") }
             if let a = mode.attempts { hud.append("\(game.attemptName) \(max(1, min(game.attempts, a))) of \(a)") }
-            if let status = game.status { c.text(status, SIMD3(-1.9, 2.28, -2.7), 0.14, color: accent) }
-            c.text(hud.joined(separator: "    "), SIMD3(-1.9, 2.5, -2.7), 0.17)
+            if let status = game.status { c.text(status, SIMD3(-1.45, 2.24, -2.7), 0.11, color: accent) }
+            c.text(hud.joined(separator: "   "), SIMD3(-1.45, 2.45, -2.7), 0.12)
         case .paused:
             c.text("Paused", SIMD3(0, 2.4, -3), 0.26)
         case .results:
@@ -209,22 +222,21 @@ final class VRWorld {
         for b in buttons() {
             let axes = facingAxes(b.center)
             let hover = b.id == hovered
-            let fill: SIMD3<Float> = hover ? SIMD3(0.1, 0.27, 0.9)
-                : b.selected ? SIMD3(0.07, 0.11, 0.36) : SIMD3(0.018, 0.022, 0.045)
-            func panel(_ center: SIMD3<Float>, _ w: Float, _ h: Float, _ color: SIMD3<Float>) {
-                let r = axes.right * w / 2, u = axes.up * h / 2
-                c.mesh.quad(center - r - u, center + r - u, center + r + u, center - r + u,
-                            color: color, emissive: 1)
-            }
-            panel(b.center, b.size.x, b.size.y, fill)
-            panel(b.center + axes.up * (b.size.y / 2) + axes.normal * 0.005, b.size.x, 0.012,
-                  hover || b.selected ? SIMD3(0.35, 0.6, 1) : SIMD3(0.1, 0.13, 0.25))
+            let fill: SIMD4<Float> = hover ? SIMD4(0.08, 0.22, 0.85, 0.94)
+                : b.selected ? SIMD4(0.05, 0.09, 0.34, 0.9) : SIMD4(0.012, 0.016, 0.035, 0.78)
+            let edge: SIMD4<Float> = hover || b.selected ? SIMD4(0.35, 0.6, 1, 1) : SIMD4(0.3, 0.36, 0.55, 0.55)
+            let grow: Float = hover ? 1.05 : 1
+            c.panels.append(Panel(center: b.center, right: axes.right * (b.size.x / 2 * grow),
+                                  up: axes.up * (b.size.y / 2 * grow), color: fill, edge: edge, radius: 0.07,
+                                  edgeWidth: 0.009))
             if hover, dwell.progress > 0 {
-                let w = b.size.x * dwell.progress
-                panel(b.center - axes.right * ((b.size.x - w) / 2) - axes.up * (b.size.y / 2 - 0.015)
-                      + axes.normal * 0.008, w, 0.03, SIMD3(0.85, 0.92, 1))
+                let full = b.size.x * 0.86, w = full * dwell.progress
+                let start = b.center - axes.right * ((full - w) / 2) - axes.up * (b.size.y / 2 - 0.04)
+                c.panels.append(Panel(center: start + axes.normal * 0.008, right: axes.right * (w / 2),
+                                      up: axes.up * 0.012, color: SIMD4(0.85, 0.92, 1, 1), radius: 0.012))
             }
-            c.text(b.label, b.center + axes.normal * 0.02, min(0.15, b.size.y * 0.5))
+            let fits = b.size.x * 1.7 / Float(max(b.label.count, 1)) // keeps long labels inside
+            c.text(b.label, b.center + axes.normal * 0.02, min(0.14, min(b.size.y * 0.45, fits)), plate: false)
         }
         return c
     }

@@ -4,6 +4,7 @@ import simd
 final class TennisGame: GameModule {
     let title = "Tennis"
     let section = GameSection.sports
+    let surroundings = Surroundings.tennis
     let tutorial = [
         "Point to move your racket onto the ball.",
         "Swing or pinch as it arrives. Look where you want it to go.",
@@ -142,34 +143,48 @@ final class TennisGame: GameModule {
     }
 
     func draw(into canvas: inout Canvas) {
-        let line = SIMD3<Float>(0.55, 0.65, 0.85)
-        canvas.mesh.box(center: SIMD3(0, 0.004, -5), size: SIMD3(7, 0.004, 11), color: SIMD3(0.012, 0.05, 0.12))
-        for x: Float in [-3.5, 0, 3.5] {
-            canvas.mesh.box(center: SIMD3(x, 0.009, -5), size: SIMD3(0.05, 0.004, 11), color: line, emissive: 0.6)
+        let line = SIMD3<Float>(0.75, 0.78, 0.8), post = SIMD3<Float>(0.03, 0.035, 0.05)
+        canvas.mesh.floor(x: -5.5...5.5, z: -12.5...2.5, y: 0.004, tint: SIMD3(0.018, 0.11, 0.06), material: .court)
+        canvas.mesh.floor(x: -3.5...3.5, z: -10.5...0.5, y: 0.007, tint: SIMD3(0.02, 0.085, 0.24), material: .court)
+        for x: Float in [-3.5, -2.7, 2.7, 3.5] {
+            canvas.mesh.floor(x: (x - 0.025)...(x + 0.025), z: -10.5...0.5, y: 0.011, tint: line, material: .court)
         }
         for z: Float in [0.5, -2.5, -7.5, -10.5] {
-            canvas.mesh.box(center: SIMD3(0, 0.009, z), size: SIMD3(7, 0.004, 0.05), color: line, emissive: 0.6)
+            canvas.mesh.floor(x: -3.5...3.5, z: (z - 0.025)...(z + 0.025), y: 0.012, tint: line, material: .court)
         }
-        canvas.mesh.box(center: SIMD3(0, Self.netHeight, Self.netZ), size: SIMD3(7.4, 0.06, 0.03), color: line, emissive: 0.8)
-        for i in -18...18 {
-            canvas.mesh.box(center: SIMD3(Float(i) * 0.2, Self.netHeight / 2, Self.netZ),
-                            size: SIMD3(0.008, Self.netHeight, 0.008), color: line * 0.5)
+        // Net: posts, white tape and a mesh of fine cord.
+        let top = Self.netHeight, z = Self.netZ
+        for x: Float in [-3.7, 3.7] {
+            canvas.mesh.capsule(SIMD3(x, 0, z), SIMD3(x, top + 0.07, z), 0.04, 0.04, color: post, material: .metal)
         }
-        // Opponent: a simple original figure.
-        let cpu = SIMD3<Float>(cpuX, 0, -10)
-        canvas.mesh.box(center: cpu + SIMD3(0, 0.9, 0), size: SIMD3(0.45, 0.8, 0.25), color: SIMD3(0.3, 0.1, 0.8))
-        canvas.mesh.sphere(center: cpu + SIMD3(0, 1.5, 0), radius: 0.17, color: SIMD3(0.6, 0.65, 0.75))
-        for x: Float in [-0.12, 0.12] {
-            canvas.mesh.box(center: cpu + SIMD3(x, 0.25, 0), size: SIMD3(0.14, 0.5, 0.16), color: SIMD3(0.1, 0.12, 0.2))
+        canvas.mesh.tube(SIMD3(-3.7, top, z), SIMD3(3.7, top, z), 0.028, 0.028, color: line, flatten: 0.5)
+        for i in -30...30 {
+            let x = Float(i) * 0.12
+            canvas.mesh.tube(SIMD3(x, 0.05, z), SIMD3(x, top, z), 0.0025, 0.0025, color: post, segments: 3)
         }
-        canvas.mesh.ring(center: racket, inner: reach * 0.55, outer: reach * 0.62, u: SIMD3(1, 0, 0),
-                         v: SIMD3(0, 1, 0), segments: 28, color: SIMD3(0.3, 0.65, 1), material: .lit)
-        canvas.mesh.box(center: racket + SIMD3(0, -reach * 0.95, 0), size: SIMD3(0.04, reach * 0.65, 0.04),
-                        color: SIMD3(0.1, 0.12, 0.2))
+        for i in 1...7 {
+            let y = Float(i) * 0.115
+            canvas.mesh.tube(SIMD3(-3.7, y, z), SIMD3(3.7, y, z), 0.0025, 0.0025, color: post, segments: 3)
+        }
+
+        // Opponent holds a racket and reaches for the ball as it comes.
+        let base = SIMD3<Float>(cpuX, 0, -10)
+        var hand = base + SIMD3(0.45, 1.05, 0.3)
+        if let ball, ball.fromPlayer, ball.position.z < -7.5 {
+            hand = base + SIMD3(0.55, ball.position.y.clamped(to: 0.6...1.8), 0.35)
+        }
+        canvas.mesh.person(at: base, shirt: SIMD3(0.65, 0.04, 0.05), shorts: SIMD3(0.02, 0.025, 0.05),
+                           rightHand: hand)
+        canvas.mesh.racket(center: hand + SIMD3(0, 0.42, 0), frame: SIMD3(0.7, 0.7, 0.75))
+        canvas.shadow(cpuX, -10, radius: 0.55)
+
+        canvas.mesh.racket(center: racket, frame: SIMD3(0.02, 0.18, 0.75))
         if let ball {
-            canvas.mesh.sphere(center: ball.position, radius: 0.07, color: SIMD3(0.65, 0.9, 0.05))
-            canvas.mesh.ring(center: SIMD3(ball.position.x, 0.015, ball.position.z), inner: 0.05, outer: 0.08,
-                             u: SIMD3(1, 0, 0), v: SIMD3(0, 0, -1), segments: 16, color: line, material: .lit)
+            let spin = simd_quatf(angle: ball.position.z * 4, axis: SIMD3(1, 0, 0))
+            canvas.mesh.sphere(center: ball.position, radius: 0.07, color: SIMD3(1, 1, 1),
+                               material: .tennisBall, spin: spin)
+            canvas.shadow(ball.position.x, ball.position.z, radius: 0.13,
+                          strength: max(0.7 - ball.position.y * 0.25, 0.2))
         }
     }
 }

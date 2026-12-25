@@ -13,6 +13,7 @@ struct AboutView: View {
                 Text("Motion data and camera frames are processed on this phone. Frames are never saved or uploaded, and the camera stops when you leave VR or turn hand tracking off.")
             }
             Section("Credits") {
+                Text("Surroundings and floor textures: Poly Haven, CC0.")
                 Text("Icons: Tabler Icons by Paweł Kuna, MIT License.")
                 if let url = URL(string: "https://github.com/tabler/tabler-icons/blob/main/LICENSE") {
                     Link("View license", destination: url)

@@ -23,6 +23,7 @@ enum GameSection { case sports, action }
 protocol GameModule: AnyObject {
     var title: String { get }
     var section: GameSection { get }
+    var surroundings: Surroundings { get }
     /// Extra scoreboard text.
     var status: String? { get }
     /// What one attempt is called on the scoreboard.

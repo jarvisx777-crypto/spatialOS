@@ -77,8 +77,11 @@ final class RenderTests: XCTestCase {
 
     func testMenuAndGamesDrawTextAndGeometry() throws {
         let world = VRWorld(records: RecordStore(defaults: try XCTUnwrap(UserDefaults(suiteName: "RenderTests"))))
-        let empty = try render(ahead, name: "room", scene: .home)
         func differs(_ name: String) throws {
+            // Compare with the photograph alone, so the test proves things are drawn on top of it.
+            var bare = Canvas()
+            bare.surroundings = world.draw(status: "").surroundings
+            let empty = try render(ahead, name: "\(name)-room", scene: .home, canvas: bare)
             let f = try render(ahead, name: name, scene: .home, canvas: world.draw(status: "Hand tracking on"))
             let changed = stride(from: 0, to: f.bytes.count, by: 404).filter {
                 abs(Int(f.bytes[$0]) - Int(empty.bytes[$0])) > 20
@@ -101,6 +104,20 @@ final class RenderTests: XCTestCase {
             world.press("start")
             for _ in 0..<100 { _ = world.update(InputFrame(), dt: 1 / 60) }
             try differs("\(name)-playing")
+        }
+    }
+
+    func testEveryPhotographLoadsAndDiffers() throws {
+        var seen: [[UInt8]] = []
+        for place in Surroundings.allCases {
+            var canvas = Canvas()
+            canvas.surroundings = place
+            let f = try render(ahead, name: "sky-\(place.rawValue)", scene: .home, canvas: canvas)
+            var lit = 0
+            for i in stride(from: 0, to: f.bytes.count, by: 404) where f.bytes[i] > 30 { lit += 1 }
+            XCTAssertGreaterThan(lit, f.bytes.count / 404 / 20, "\(place) did not draw")
+            XCTAssertFalse(seen.contains(f.bytes), "\(place) repeats another")
+            seen.append(f.bytes)
         }
     }
 

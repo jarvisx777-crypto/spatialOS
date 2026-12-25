@@ -18,6 +18,14 @@ private struct EyeUniforms {
     var eyeFromWorld: simd_float4x4
     var eyeFromHead: simd_float4x4
     var params: SIMD4<Float>
+    var camera: SIMD4<Float>
+}
+
+/// Mirrors `SkyUniforms` in Shaders.metal.
+private struct SkyUniforms {
+    var worldFromHead: simd_float4x4
+    var frustum: SIMD4<Float>
+    var params: SIMD4<Float>
 }
 
 /// Mirrors `DistortUniforms` in Shaders.metal.
@@ -27,11 +35,13 @@ private struct DistortUniforms {
     var coeffs: SIMD4<Float>
 }
 
-/// Mirrors `LabelVertex` in Shaders.metal.
-private struct LabelVertex {
+/// Mirrors `OverlayVertex` in Shaders.metal.
+private struct OverlayVertex {
     var position: SIMD4<Float>
     var uv: SIMD4<Float>
     var color: SIMD4<Float>
+    var shape = SIMD4<Float>(0, 0, 0, 0)
+    var edge = SIMD4<Float>(0, 0, 0, 0)
 }
 
 /// Two passes per frame:
@@ -49,13 +59,17 @@ final class StereoRenderer {
     private let scenePipeline: MTLRenderPipelineState
     private let distortPipeline: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
-    private let labelPipeline: MTLRenderPipelineState
-    private let labelDepthState: MTLDepthStencilState
+    private let overlayPipeline: MTLRenderPipelineState
+    private let skyPipeline: MTLRenderPipelineState
+    private let surfaces: [MTLTexture]
+    private let blank: MTLTexture
+    private var sky: (place: Surroundings, texture: MTLTexture)?
+    private let overlayDepthState: MTLDepthStencilState
     private let sceneBuffers: [SceneKind: (buffer: MTLBuffer, count: Int)]
     /// One per frame in flight, so the CPU never overwrites what the GPU is reading.
     private let dynamicBuffers: [MTLBuffer]
     private var dynamicIndex = 0
-    private static let maxDynamicVertices = 60_000
+    private static let maxDynamicVertices = 160_000
     private let text: TextTextures
     private let inFlight = DispatchSemaphore(value: StereoRenderer.maxFramesInFlight)
 
@@ -99,22 +113,39 @@ final class StereoRenderer {
         self.depthState = depthState
 
         let label = MTLRenderPipelineDescriptor()
-        label.label = "Text"
-        label.vertexFunction = library.makeFunction(name: "labelVertex")
-        label.fragmentFunction = library.makeFunction(name: "labelFragment")
+        label.label = "Overlay"
+        label.vertexFunction = library.makeFunction(name: "overlayVertex")
+        label.fragmentFunction = library.makeFunction(name: "overlayFragment")
         label.colorAttachments[0].pixelFormat = Self.colorFormat
         label.colorAttachments[0].isBlendingEnabled = true
         label.colorAttachments[0].sourceRGBBlendFactor = .one
         label.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         label.depthAttachmentPixelFormat = Self.depthFormat
         label.rasterSampleCount = Self.samples
-        labelPipeline = try device.makeRenderPipelineState(descriptor: label)
+        overlayPipeline = try device.makeRenderPipelineState(descriptor: label)
+
+        let skyDescriptor = MTLRenderPipelineDescriptor()
+        skyDescriptor.label = "Sky"
+        skyDescriptor.vertexFunction = library.makeFunction(name: "skyVertex")
+        skyDescriptor.fragmentFunction = library.makeFunction(name: "skyFragment")
+        skyDescriptor.colorAttachments[0].pixelFormat = Self.colorFormat
+        skyDescriptor.depthAttachmentPixelFormat = Self.depthFormat
+        skyDescriptor.rasterSampleCount = Self.samples
+        skyPipeline = try device.makeRenderPipelineState(descriptor: skyDescriptor)
+
+        surfaces = try ["tex-court", "tex-wood", "tex-clay"].map { try StereoRenderer.load($0, device: device) }
+        let white = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1,
+                                                             mipmapped: false)
+        guard let blank = device.makeTexture(descriptor: white) else { throw RendererError.resource("texture") }
+        var full: UInt8 = 255
+        blank.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &full, bytesPerRow: 1)
+        self.blank = blank
 
         depth.isDepthWriteEnabled = false
-        guard let labelDepthState = device.makeDepthStencilState(descriptor: depth) else {
+        guard let overlayDepthState = device.makeDepthStencilState(descriptor: depth) else {
             throw RendererError.resource("text depth state")
         }
-        self.labelDepthState = labelDepthState
+        self.overlayDepthState = overlayDepthState
 
         var scenes: [SceneKind: (buffer: MTLBuffer, count: Int)] = [:]
         for kind in SceneKind.allCases {
@@ -132,6 +163,27 @@ final class StereoRenderer {
             return b
         }
         text = TextTextures(device: device)
+    }
+
+    private static func load(_ name: String, device: MTLDevice) throws -> MTLTexture {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "jpg")
+                ?? Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "Environments")
+        else { throw RendererError.resource("image \(name)") }
+        return try MTKTextureLoader(device: device).newTexture(URL: url, options: [
+            .SRGB: true, .generateMipmaps: true,
+            .textureUsage: NSNumber(value: MTLTextureUsage.shaderRead.rawValue),
+            .textureStorageMode: NSNumber(value: MTLStorageMode.private.rawValue),
+        ])
+    }
+
+    /// Only the surroundings on screen are kept in memory.
+    private func skyTexture(_ place: Surroundings?) -> MTLTexture? {
+        guard let place else { return nil }
+        if let sky, sky.place == place { return sky.texture }
+        sky = nil
+        guard let texture = try? Self.load(place.imageName, device: device) else { return nil }
+        sky = (place, texture)
+        return texture
     }
 
     func draw(in view: MTKView, optics: StereoOptics, head: simd_quatf, dwell: Float, scale: Float,
@@ -202,11 +254,8 @@ final class StereoRenderer {
             guard let base = bytes.baseAddress, dynamicCount > 0 else { return }
             dynamic.contents().copyMemory(from: base, byteCount: dynamicCount * MemoryLayout<SceneVertex>.stride)
         }
-        let labels = canvas.labels.compactMap { label in
-            text.entry(label.text).map { (quad(label, aspect: $0.aspect), $0.texture) }
-        }
-
         let floorToEyes = simd_float4x4.translation(SIMD3(0, -CalibrationScene.eyeHeight, 0))
+        let overlays = overlayQuads(canvas)
         let headFromWorld = simd_float4x4(head.inverse) * floorToEyes
         for eye in Eye.allCases {
             let x = eye.rawValue * targets.width
@@ -214,14 +263,34 @@ final class StereoRenderer {
                                             height: Double(targets.height), znear: 0, zfar: 1))
             encoder.setScissorRect(MTLScissorRect(x: x, y: 0, width: targets.width, height: targets.height))
             let eyeFromHead = optics.eyeFromHead(eye)
+            let photo = skyTexture(canvas.surroundings)
+            let turn = canvas.surroundings?.turn ?? 0
+            let worldFromEye = (eyeFromHead * headFromWorld).inverse
             var uniforms = EyeUniforms(projection: optics.projection(eye),
                                        eyeFromWorld: eyeFromHead * headFromWorld,
                                        eyeFromHead: eyeFromHead,
-                                       params: SIMD4(dwell, 0, 0, 0))
+                                       params: SIMD4(dwell, turn, photo == nil ? 0 : 1, 0),
+                                       camera: worldFromEye.columns.3)
+            if let photo {
+                let f = optics.frustum(eye)
+                var sky = SkyUniforms(worldFromHead: simd_float4x4(head),
+                                      frustum: SIMD4(f.left, f.right, f.bottom, f.top),
+                                      params: SIMD4(turn, 0, 0, 0))
+                encoder.setRenderPipelineState(skyPipeline)
+                encoder.setDepthStencilState(overlayDepthState)
+                encoder.setVertexBytes(&sky, length: MemoryLayout<SkyUniforms>.stride, index: 0)
+                encoder.setFragmentBytes(&sky, length: MemoryLayout<SkyUniforms>.stride, index: 0)
+                encoder.setFragmentTexture(photo, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<EyeUniforms>.stride, index: 1)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<EyeUniforms>.stride, index: 1)
             encoder.setRenderPipelineState(scenePipeline)
             encoder.setDepthStencilState(depthState)
+            for (index, texture) in surfaces.enumerated() {
+                encoder.setFragmentTexture(texture, index: index)
+            }
+            encoder.setFragmentTexture(photo ?? blank, index: 3)
             if let fixed {
                 encoder.setVertexBuffer(fixed.buffer, offset: 0, index: 0)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: fixed.count)
@@ -230,10 +299,11 @@ final class StereoRenderer {
                 encoder.setVertexBuffer(dynamic, offset: 0, index: 0)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicCount)
             }
-            encoder.setRenderPipelineState(labelPipeline)
-            encoder.setDepthStencilState(labelDepthState)
-            for (vertices, texture) in labels {
-                encoder.setVertexBytes(vertices, length: vertices.count * MemoryLayout<LabelVertex>.stride, index: 0)
+            encoder.setRenderPipelineState(overlayPipeline)
+            encoder.setDepthStencilState(overlayDepthState)
+            for (vertices, texture) in overlays {
+                encoder.setVertexBytes(vertices, length: vertices.count * MemoryLayout<OverlayVertex>.stride,
+                                       index: 0)
                 encoder.setFragmentTexture(texture, index: 0)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count)
             }
@@ -242,13 +312,54 @@ final class StereoRenderer {
         return true
     }
 
-    private func quad(_ label: TextLabel, aspect: Float) -> [LabelVertex] {
-        let axes = facingAxes(label.center)
-        let r = axes.right * (label.height * aspect / 2), u = axes.up * (label.height / 2)
-        func v(_ p: SIMD3<Float>, _ s: Float, _ t: Float) -> LabelVertex {
-            LabelVertex(position: SIMD4(label.center + p, 1), uv: SIMD4(s, t, 0, 0), color: SIMD4(label.color, 1))
+    /// Shadows, then panels, then text: back to front, none of them writing depth.
+    private func overlayQuads(_ canvas: Canvas) -> [([OverlayVertex], MTLTexture)] {
+        var shadows: [([OverlayVertex], MTLTexture)] = []
+        var panels: [([OverlayVertex], MTLTexture)] = []
+        var words: [([OverlayVertex], MTLTexture)] = []
+        for s in canvas.shadows {
+            let black = OverlayVertex(position: .zero, uv: SIMD4(0, 0, 2, 0), color: SIMD4(0, 0, 0, s.strength))
+            let flat = quad(s.center, SIMD3(s.radius, 0, 0), SIMD3(0, 0, -s.radius), base: black,
+                            low: SIMD2(-1, -1), high: SIMD2(1, 1))
+            shadows.append((flat, blank))
         }
-        let a = v(-r + u, 0, 0), b = v(-r - u, 0, 1), c = v(r - u, 1, 1), d = v(r + u, 1, 0)
+        func panel(_ p: Panel) {
+            let half = SIMD2(simd_length(p.right), simd_length(p.up))
+            var base = OverlayVertex(position: .zero, uv: SIMD4(0, 0, 1, 0), color: p.color)
+            base.shape = SIMD4(half.x, half.y, min(p.radius, min(half.x, half.y)), p.edgeWidth)
+            base.edge = p.edge
+            panels.append((quad(p.center, p.right, p.up, base: base, low: -half, high: half), blank))
+        }
+        canvas.panels.forEach(panel)
+        for label in canvas.labels {
+            guard let entry = text.entry(label.text) else { continue }
+            let axes = facingAxes(label.center)
+            let right = axes.right * (label.height * entry.aspect / 2)
+            let up = axes.up * (label.height / 2)
+            if label.plate {
+                let pad = label.height * 0.35
+                panel(Panel(center: label.center - axes.normal * 0.012,
+                            right: right + axes.right * pad, up: up + axes.up * (pad * 0.35),
+                            color: SIMD4(0.008, 0.01, 0.022, 0.72), radius: label.height * 0.4))
+            }
+            let base = OverlayVertex(position: .zero, uv: .zero, color: SIMD4(label.color, 1))
+            // Texture rows run downwards.
+            words.append((quad(label.center, right, up, base: base, low: SIMD2(0, 1), high: SIMD2(1, 0)),
+                          entry.texture))
+        }
+        return shadows + panels + words
+    }
+
+    private func quad(_ center: SIMD3<Float>, _ right: SIMD3<Float>, _ up: SIMD3<Float>,
+                      base: OverlayVertex, low: SIMD2<Float>, high: SIMD2<Float>) -> [OverlayVertex] {
+        func corner(_ x: Float, _ y: Float) -> OverlayVertex {
+            var v = base
+            v.position = SIMD4(center + right * x + up * y, 1)
+            v.uv.x = x < 0 ? low.x : high.x
+            v.uv.y = y < 0 ? low.y : high.y
+            return v
+        }
+        let a = corner(-1, 1), b = corner(-1, -1), c = corner(1, -1), d = corner(1, 1)
         return [a, b, c, a, c, d]
     }
 

@@ -5,6 +5,7 @@ import simd
 final class BasketballGame: GameModule {
     let title = "Basketball"
     let section = GameSection.sports
+    let surroundings = Surroundings.basketball
     let tutorial = [
         "Point at the hoop. Pinch and hold to charge,",
         "then let go while the marker is in the green.",
@@ -189,40 +190,70 @@ final class BasketballGame: GameModule {
     }
 
     func draw(into canvas: inout Canvas) {
-        let orange = SIMD3<Float>(0.95, 0.28, 0.03), white = SIMD3<Float>(0.6, 0.65, 0.75)
+        let white = SIMD3<Float>(0.78, 0.8, 0.82), paint = SIMD3<Float>(0.3, 0.025, 0.02)
+        let steel = SIMD3<Float>(0.08, 0.09, 0.11), orange = SIMD3<Float>(0.85, 0.16, 0.01)
         let h = hoop, face = h.z - 0.38
-        canvas.mesh.box(center: SIMD3(0, 3.42, face - 0.03), size: SIMD3(1.8, 1.05, 0.05), color: SIMD3(0.1, 0.12, 0.18))
+        canvas.mesh.floor(x: -4.5...4.5, z: -8.6...1.2, y: 0.004, tint: SIMD3(0.75, 0.55, 0.35), material: .wood)
+        // Key, free-throw line, sideline and three-point arc.
+        canvas.mesh.floor(x: -1.2...1.2, z: (h.z - 0.5)...(-0.2), y: 0.006, tint: paint, material: .court)
+        for x: Float in [-1.2, 1.2] {
+            canvas.mesh.floor(x: (x - 0.025)...(x + 0.025), z: (h.z - 0.5)...(-0.2), y: 0.009,
+                              tint: white, material: .court)
+        }
+        canvas.mesh.floor(x: -1.2...1.2, z: -0.225...(-0.175), y: 0.01, tint: white, material: .court)
+        canvas.mesh.ring(center: SIMD3(0, 0.011, -0.2), inner: 1.15, outer: 1.2, u: SIMD3(1, 0, 0),
+                         v: SIMD3(0, 0, 1), color: white, material: .lit)
+        for i in 0..<40 {
+            let a = -1.2 + Float(i) * 0.06, b = a + 0.062
+            let from = SIMD3<Float>(sin(a) * 6.55, 0.012, h.z + cos(a) * 6.55)
+            let to = SIMD3<Float>(sin(b) * 6.55, 0.012, h.z + cos(b) * 6.55)
+            canvas.mesh.tube(from, to, 0.025, 0.025, color: white, segments: 4, flatten: 0.3)
+        }
+
+        // Stand, glass backboard with its frame, rim and net.
+        canvas.mesh.tube(SIMD3(0, 0, face - 0.55), SIMD3(0, 3.0, face - 0.55), 0.09, 0.07,
+                         color: steel, material: .metal)
+        canvas.mesh.capsule(SIMD3(0, 3.0, face - 0.55), SIMD3(0, 3.3, face - 0.05), 0.06, 0.05,
+                            color: steel, material: .metal)
+        canvas.mesh.capsule(SIMD3(0, 0.2, face - 0.55), SIMD3(0, 1.8, face - 0.55), 0.15, 0.15,
+                            color: SIMD3(0.01, 0.03, 0.2))
+        canvas.panels.append(Panel(center: SIMD3(0, 3.42, face - 0.02), right: SIMD3(0.9, 0, 0),
+                                   up: SIMD3(0, 0.52, 0), color: SIMD4(0.45, 0.6, 0.75, 0.28),
+                                   edge: SIMD4(0.85, 0.87, 0.9, 1), radius: 0.02, edgeWidth: 0.045))
         for (center, size) in [(SIMD3<Float>(0, 3.5, face), SIMD3<Float>(0.6, 0.03, 0.01)),
                                (SIMD3(0, 3.1, face), SIMD3(0.6, 0.03, 0.01)),
                                (SIMD3(-0.3, 3.3, face), SIMD3(0.03, 0.43, 0.01)),
                                (SIMD3(0.3, 3.3, face), SIMD3(0.03, 0.43, 0.01))] {
-            canvas.mesh.box(center: center, size: size, color: white, emissive: 0.8)
+            canvas.mesh.box(center: center, size: size, color: white, emissive: 0.5)
         }
-        canvas.mesh.box(center: SIMD3(0, 1.5, face - 0.12), size: SIMD3(0.14, 3, 0.14), color: SIMD3(0.12, 0.13, 0.17))
-        canvas.mesh.ring(center: h, inner: Self.rimRadius - 0.012, outer: Self.rimRadius + 0.016,
-                         u: SIMD3(1, 0, 0), v: SIMD3(0, 0, -1), segments: 32, color: orange, material: .lit)
-        for i in 0..<12 {
-            let a = Float(i) / 12 * 2 * .pi
-            let p = SIMD3(sin(a), 0, cos(a)) * (Self.rimRadius * 0.8)
-            canvas.mesh.box(center: h + p + SIMD3(0, -0.18, 0), size: SIMD3(0.008, 0.34, 0.008), color: white)
+        canvas.mesh.torus(center: h, u: SIMD3(1, 0, 0), v: SIMD3(0, 0, 1),
+                          radius: SIMD2(Self.rimRadius, Self.rimRadius), thickness: Self.tube, color: orange)
+        canvas.mesh.box(center: SIMD3(0, h.y - 0.02, face + 0.08), size: SIMD3(0.16, 0.05, 0.16), color: orange)
+        for i in 0..<14 {
+            for twist: Float in [-1, 1] {
+                let a = Float(i) / 14 * 2 * .pi, b = a + twist * 0.7
+                let top = h + SIMD3(cos(a), 0, sin(a)) * Self.rimRadius
+                let bottom = h + SIMD3(cos(b) * 0.14, -0.4, sin(b) * 0.14)
+                canvas.mesh.tube(top, bottom, 0.004, 0.004, color: white, segments: 4)
+            }
         }
-        // Court line at the shooting distance.
-        canvas.mesh.box(center: SIMD3(0, 0.006, -0.1), size: SIMD3(1.4, 0.006, 0.05), color: orange, emissive: 0.7)
+        canvas.shadow(0, face - 0.55, radius: 0.5)
 
-        if let ball {
-            canvas.mesh.sphere(center: ball.position, radius: Self.ballRadius, color: orange)
-        } else {
-            canvas.mesh.sphere(center: SIMD3(0.3, 1.2, -0.8), radius: Self.ballRadius, color: orange)
-        }
+        let position = ball?.position ?? SIMD3(0.3, 1.2, -0.8)
+        let spin = simd_quatf(angle: (ball?.age ?? 0) * -9, axis: SIMD3(1, 0, 0))
+        canvas.mesh.sphere(center: position, radius: Self.ballRadius, color: SIMD3(1, 1, 1),
+                           material: .basketball, rows: 28, columns: 40, spin: spin)
+        canvas.shadow(position.x, position.z, radius: 0.22, strength: max(0.65 - position.y * 0.15, 0.2))
 
         if let charge {
             let base = SIMD3<Float>(0.7, 1.15, -1.8), length: Float = 0.7
-            canvas.mesh.box(center: base + SIMD3(0, length / 2, 0), size: SIMD3(0.05, length, 0.01),
-                            color: SIMD3(0.12, 0.14, 0.2), emissive: 1)
-            canvas.mesh.box(center: base + SIMD3(0, length * 0.51, 0.006), size: SIMD3(0.07, length * 0.1, 0.01),
-                            color: SIMD3(0.05, 0.6, 0.2), emissive: 1)
-            canvas.mesh.box(center: base + SIMD3(0, length * Self.power(after: charge), 0.016),
-                            size: SIMD3(0.11, 0.02, 0.01), color: SIMD3(0.9, 0.95, 1), emissive: 1)
+            func bar(_ y: Float, _ width: Float, _ height: Float, _ color: SIMD4<Float>) {
+                canvas.panels.append(Panel(center: base + SIMD3(0, y, 0), right: SIMD3(width / 2, 0, 0),
+                                           up: SIMD3(0, height / 2, 0), color: color, radius: 0.02))
+            }
+            bar(length / 2, 0.08, length + 0.04, SIMD4(0.01, 0.012, 0.025, 0.8))
+            bar(length * 0.51, 0.06, length * 0.1, SIMD4(0.05, 0.65, 0.22, 0.95))
+            bar(length * Self.power(after: charge), 0.13, 0.022, SIMD4(0.92, 0.95, 1, 1))
         }
     }
 }

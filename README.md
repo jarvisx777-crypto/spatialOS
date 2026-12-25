@@ -28,6 +28,10 @@ With a free Apple account you can re-sign the unsigned IPA from Windows using a 
 
 The newest build that passed its tests: [SpatialOS-UNSIGNED.ipa](https://github.com/jarvisx777-crypto/spatialOS/releases/download/latest/SpatialOS-UNSIGNED.ipa). Sign it before installing.
 
+## Look
+
+Photographed 360° surroundings with image-based lighting, contact shadows and smooth original models. Photos are still images with no depth, so only the court, players and equipment have 3D parallax. See `ASSETS.md`.
+
 ## In the headset
 
 - Point with your index finger and pinch to select. Without hands, look at a button for 1.2 seconds.

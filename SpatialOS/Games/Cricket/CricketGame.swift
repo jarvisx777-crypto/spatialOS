@@ -4,6 +4,7 @@ import simd
 final class CricketGame: GameModule {
     let title = "Cricket Batting"
     let section = GameSection.sports
+    let surroundings = Surroundings.cricket
     let attemptName = "Ball"
     let tutorial = [
         "Point to put your bat in the ball's path, then swing or pinch.",
@@ -150,33 +151,52 @@ final class CricketGame: GameModule {
         b.age = 0
     }
 
+    private static let fieldingSpots: [SIMD3<Float>] = fielders.map { a in
+        SIMD3<Float>(sin(a) * 9, 0, -cos(a) * 9 - 4)
+    }
+
+    /// Fielders stand still, so their models are built once.
+    private lazy var fieldingSide: SceneMesh = {
+        var mesh = SceneMesh()
+        let kit = SIMD3<Float>(0.72, 0.73, 0.7)
+        for p in Self.fieldingSpots { mesh.person(at: p, shirt: kit, shorts: kit) }
+        return mesh
+    }()
+
     func draw(into canvas: inout Canvas) {
-        let white = SIMD3<Float>(0.6, 0.65, 0.75), wood = SIMD3<Float>(0.55, 0.3, 0.09)
-        canvas.mesh.box(center: SIMD3(0, 0.004, -5), size: SIMD3(2.4, 0.004, 12), color: SIMD3(0.14, 0.1, 0.05))
-        for z: Float in [-0.3, -9.5] {
-            canvas.mesh.box(center: SIMD3(0, 0.01, z), size: SIMD3(2.4, 0.004, 0.05), color: white, emissive: 0.7)
+        let white = SIMD3<Float>(0.75, 0.75, 0.72), wood = SIMD3<Float>(0.6, 0.38, 0.15)
+        canvas.mesh.floor(x: -1.3...1.3, z: -12...1, y: 0.006, tint: SIMD3(0.5, 0.33, 0.17), material: .clay)
+        for z: Float in [-0.3, -9.8] {
+            canvas.mesh.floor(x: -1.3...1.3, z: (z - 0.025)...(z + 0.025), y: 0.01, tint: white, material: .court)
         }
         for z: Float in [0.3, -11.2] {
             for x: Float in [-0.11, 0, 0.11] {
-                canvas.mesh.box(center: SIMD3(x, 0.36, z), size: SIMD3(0.035, 0.72, 0.035), color: wood)
+                canvas.mesh.tube(SIMD3(x, 0, z), SIMD3(x, 0.71, z), 0.018, 0.018, color: wood, material: .glossy)
+                canvas.mesh.sphere(center: SIMD3(x, 0.71, z), radius: 0.018, color: wood, rows: 6, columns: 10)
             }
+            canvas.mesh.capsule(SIMD3(-0.115, 0.73, z), SIMD3(0.115, 0.73, z), 0.012, 0.012,
+                                color: wood, material: .glossy)
+            canvas.shadow(0, z, radius: 0.22, strength: 0.4)
         }
-        func figure(_ p: SIMD3<Float>, _ color: SIMD3<Float>) {
-            canvas.mesh.box(center: p + SIMD3(0, 0.85, 0), size: SIMD3(0.4, 0.8, 0.22), color: color)
-            canvas.mesh.sphere(center: p + SIMD3(0, 1.45, 0), radius: 0.16, color: white)
-            canvas.mesh.box(center: p + SIMD3(0, 0.22, 0), size: SIMD3(0.28, 0.44, 0.18), color: SIMD3(0.1, 0.12, 0.2))
-        }
-        figure(SIMD3(0.5, 0, -11), SIMD3(0.1, 0.3, 0.9))
-        for a in Self.fielders {
-            figure(SIMD3(sin(a) * 9, 0, -cos(a) * 9 - 4), SIMD3(0.3, 0.1, 0.8))
-        }
-        // Blade hangs below the aim point.
-        canvas.mesh.box(center: bat + SIMD3(0, -0.05, 0), size: SIMD3(0.13, 0.5, 0.05), color: wood)
-        canvas.mesh.box(center: bat + SIMD3(0, 0.32, 0), size: SIMD3(0.045, 0.24, 0.045), color: SIMD3(0.08, 0.1, 0.16))
+        // The bowler runs in while waiting, then the arm comes over.
+        let running = ball == nil && wait > 0 && wait < 1.5 && !isComplete
+        let bowlerZ: Float = running ? -11.6 - wait * 1.6 : -11.6
+        let base = SIMD3<Float>(0.55, 0, bowlerZ)
+        let released = ball.map { !$0.struck && $0.age < 0.25 } ?? false
+        let swingUp = running && wait < 0.35 || released
+        let arm = base + (swingUp ? SIMD3<Float>(0.2, 2.05, 0.1) : SIMD3<Float>(0.32, 0.95, 0.05))
+        let kit = SIMD3<Float>(0.72, 0.73, 0.7)
+        canvas.mesh.person(at: base, shirt: SIMD3(0.015, 0.09, 0.42), shorts: SIMD3(0.012, 0.06, 0.3), rightHand: arm)
+        canvas.shadow(base.x, base.z, radius: 0.5)
+        canvas.mesh.append(fieldingSide)
+        for p in Self.fieldingSpots { canvas.shadow(p.x, p.z, radius: 0.5) }
+        canvas.mesh.bat(center: bat + SIMD3(0, -0.05, 0))
         if let ball {
-            canvas.mesh.sphere(center: ball.position, radius: 0.06, color: SIMD3(0.8, 0.02, 0.03))
-            canvas.mesh.ring(center: SIMD3(ball.position.x, 0.02, ball.position.z), inner: 0.06, outer: 0.09,
-                             u: SIMD3(1, 0, 0), v: SIMD3(0, 0, -1), segments: 16, color: white, material: .lit)
+            let spin = simd_quatf(angle: ball.age * 18, axis: SIMD3(1, 0, 0))
+            canvas.mesh.sphere(center: ball.position, radius: 0.055, color: SIMD3(1, 1, 1),
+                               material: .cricketBall, spin: spin)
+            canvas.shadow(ball.position.x, ball.position.z, radius: 0.11,
+                          strength: max(0.7 - ball.position.y * 0.25, 0.2))
         }
     }
 }
