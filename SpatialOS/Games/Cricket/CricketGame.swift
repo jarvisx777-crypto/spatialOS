@@ -8,7 +8,7 @@ final class CricketGame: GameModule {
     let attemptName = "Ball"
     let tutorial = [
         "Point to put your bat in the ball's path, then swing or pinch.",
-        "Look left or right to choose the shot. Look up to loft it.",
+        "Look left or right to choose the shot, up to loft it. Gaze only: high balls loft.",
         "Gaze only: keep the bat on the ball.",
     ]
     let modes = [
@@ -99,7 +99,7 @@ final class CricketGame: GameModule {
             let automatic = input.source == .gaze && b.position.z > Self.contactZ - 0.15
             if b.position.z > -1.8, b.position.z < -0.1, gap < reach, swinging || automatic {
                 swing.consume()
-                strike(&b, gaze: input.gaze, gap: gap, events: &events)
+                strike(&b, source: input.source, gaze: input.gaze, gap: gap, events: &events)
             } else if b.position.z > 0.3 {
                 if abs(b.position.x) < 0.16, b.position.y < 0.78 {
                     wickets += 1
@@ -122,13 +122,24 @@ final class CricketGame: GameModule {
         return events
     }
 
-    private func strike(_ b: inout Ball, gaze: SIMD3<Float>, gap: Float, events: inout [GameEvent]) {
+    private func strike(_ b: inout Ball, source: InputFrame.Source, gaze: SIMD3<Float>, gap: Float,
+                        events: inout [GameEvent]) {
         let angle = atan2(gaze.x, -gaze.z).clamped(to: -1.4...1.4)
-        let lofted = gaze.y > -0.12
+        // With hands, the gaze is free to pick the shot height. Gaze-only has to look at the ball, so
+        // the shot follows the ball's height instead: high balls are lofted, a yorker is blocked.
+        let defensive: Bool
+        let lofted: Bool
+        if source == .gaze {
+            defensive = b.position.y < 0.32
+            lofted = b.position.y > 1.15
+        } else {
+            defensive = gaze.y < -0.4
+            lofted = gaze.y > -0.12
+        }
         let timing = max(1 - abs(b.position.z - Self.contactZ) / 1.1, 0)
         let quality = timing * (1 - gap / reach * 0.4)
         let fielder = Self.fielders.contains { abs($0 - angle) < 0.14 }
-        let shot = gaze.y < -0.4 ? "Defence" : angle < -0.5 ? (lofted ? "Pull" : "Sweep")
+        let shot = defensive ? "Defence" : angle < -0.5 ? (lofted ? "Pull" : "Sweep")
             : angle > 0.5 ? "Cut" : "Drive"
         hits += 1
         var runs = quality > 0.65 ? 4 : quality > 0.4 ? 2 : 1
