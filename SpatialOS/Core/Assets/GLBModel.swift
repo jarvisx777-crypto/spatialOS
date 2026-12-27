@@ -68,7 +68,7 @@ enum GLBParser {
         else { throw Failure.malformed }
         let binOffset = jsonType + ((jsonLength + 3) & ~3) + 8
         guard binOffset <= data.count else { throw Failure.malformed }
-        return try build(json, bin: data.subdata(in: binOffset...), name: name, source: source)
+        return try build(json, bin: data.subdata(in: binOffset ..< data.count), name: name, source: source)
     }
 
     private static func build(_ json: [String: Any], bin: Data, name: String, source: String) throws -> GLBModel {
