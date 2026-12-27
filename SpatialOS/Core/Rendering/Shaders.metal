@@ -155,7 +155,7 @@ fragment float4 sceneFragment(SceneOut in [[stage_in]], constant EyeUniforms &u 
     if (m == kScreen || m == kWeb || m == kSkySphere) {
         constexpr sampler videoSampler(filter::linear, address::repeat);
         // Video texture rows run downwards; world rows run upwards.
-        float2 uv = (m == kScreen || m == kWeb) ? float2(in.uv, 0) : equirect(normalize(in.world), 0.0);
+        float2 uv = (m == kScreen || m == kWeb) ? in.uv : equirect(normalize(in.world), 0.0);
         if (m == kSkySphere) uv.y = 1.0 - uv.y;
         texture2d<float> source = m == kWeb ? web : video;
         return float4(source.sample(videoSampler, uv).rgb, 1);

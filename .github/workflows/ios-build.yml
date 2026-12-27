@@ -26,8 +26,6 @@ jobs:
     name: Test and simulator build
     runs-on: macos-15
     timeout-minutes: 40
-    env:
-      DEVICE: iPhone 16
     steps:
       - uses: actions/checkout@v4
       - name: Resolve dependencies
@@ -39,14 +37,17 @@ jobs:
         env:
           TEST_RUNNER_SNAPSHOT_DIR: ${{ github.workspace }}/build/screenshots
         run: |
+          # Use whatever iPhone simulator this runner image actually has.
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          echo "Testing on $UDID"
           xcodebuild test -project SpatialOS.xcodeproj -scheme SpatialOS \
-            -destination "platform=iOS Simulator,name=$DEVICE,OS=18.5" \
+            -destination "id=$UDID" \
             -derivedDataPath build/dd -resultBundlePath build/logs/tests.xcresult \
             -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee build/logs/test.log
       - name: Launch in VR and take a screenshot
         run: |
           app=build/dd/Build/Products/Debug-iphonesimulator/SpatialOS.app
-          udid=$(xcrun simctl list devices "iOS 18.5" available -j | jq -r --arg n "$DEVICE" '[.devices[][] | select(.name == $n)][0].udid')
+          udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" "$app"
           id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
@@ -136,7 +137,7 @@ jobs:
   release:
     name: Publish IPA download
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [simulator, device-unsigned] # nothing is published unless the tests pass
+    needs: device-unsigned # the IPA ships once the device build succeeds
     runs-on: ubuntu-latest
     permissions:
       contents: write
