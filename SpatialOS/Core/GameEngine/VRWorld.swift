@@ -4,7 +4,19 @@ import simd
 /// The in-headset interface and the shared game lifecycle: menu, setup, play, pause, results.
 /// Pure logic, so it can be tested without a headset.
 final class VRWorld {
-    enum Screen: Equatable { case home, setup, playing, paused, results }
+    enum Screen: Equatable { case home, setup, playing, paused, results, cinema, browser }
+
+    /// How the cinema shapes its screen. 360° wraps the video around the viewer.
+    enum CinemaProjection: String, CaseIterable {
+        case flat, curved, sphere
+        var title: String {
+            switch self {
+            case .flat: return "Flat"
+            case .curved: return "Curved"
+            case .sphere: return "360°"
+            }
+        }
+    }
 
     struct Button: Equatable {
         var id: String
@@ -64,9 +76,13 @@ final class VRWorld {
                                         size: SIMD2(1.3, 0.45)))
                 }
             }
-            return cards + [row("recenter", "Recenter", -1.3, 0.85, width: 0.9),
-                            row("surroundings", "Scene: \(homeSurroundings.title)", 0, 0.85, width: 1.5),
-                            row("exit", "Exit VR", 1.3, 0.85, width: 0.9)]
+            return cards + [row("recenter", "Recenter", -1.9, 0.85, width: 0.85),
+                            row("cinema", "Cinema", -0.85, 0.85, width: 0.85),
+                            row("browser", "Browser", 0.2, 0.85, width: 0.85),
+                            row("surroundings", "Scene: \(homeSurroundings.title)", 1.45, 0.85, width: 1.3),
+                            row("exit", "Exit VR", 2.6, 0.85, width: 0.85)]
+        case .cinema, .browser:
+            return [row("back", "Back", 0, 0.85)]
         case .setup:
             guard let game else { return [] }
             let spread = Float(game.modes.count - 1) / 2
@@ -139,7 +155,7 @@ final class VRWorld {
         switch screen {
         case .playing: go(.paused)
         case .paused: go(pause ? .playing : .setup)
-        case .setup, .results: go(.home)
+        case .setup, .results, .cinema, .browser: go(.home)
         case .home: break
         }
     }
@@ -174,12 +190,15 @@ final class VRWorld {
         case "back", "quit":
             // A game left early is not recorded.
             go(.home)
+            game = nil
         case "recenter": wantsRecenter = true
         case "surroundings":
             let choices = Surroundings.homeChoices
             let next = (choices.firstIndex(of: homeSurroundings) ?? 0) + 1
             homeSurroundings = choices[next % choices.count]
             records.defaults.set(homeSurroundings.rawValue, forKey: Self.surroundingsKey)
+        case "cinema": go(.cinema)
+        case "browser": go(.browser)
         case "exit": wantsExit = true
         default: break
         }
@@ -187,8 +206,11 @@ final class VRWorld {
 
     func draw(status: String) -> Canvas {
         var c = Canvas()
-        c.surroundings = screen == .home ? homeSurroundings : game?.surroundings
-        let dim = SIMD3<Float>(0.68, 0.72, 0.85), accent = SIMD3<Float>(0.45, 0.68, 1)
+        // The media sections stand in a dark cinema even before they can play anything.
+        let media = screen == .cinema || screen == .browser
+        c.surroundings = screen == .home ? homeSurroundings : (game?.surroundings ?? (media ? .cinema : nil))
+        // Swiss palette in the headset too: paper, ink, and nothing else.
+        let dim = SIMD3<Float>(0.16, 0.16, 0.16), accent = SIMD3<Float>(0, 0, 0)
 
         switch screen {
         case .home:
@@ -211,6 +233,14 @@ final class VRWorld {
             c.text(hud.joined(separator: "   "), SIMD3(-1.45, 2.45, -2.7), 0.12)
         case .paused:
             c.text("Paused", SIMD3(0, 2.4, -3), 0.26)
+        case .cinema:
+            c.text("Cinema", SIMD3(0, 2.55, -3), 0.3)
+            placeholder(in: &c, title: "Cinema",
+                        detail: "Play your own videos on a flat, curved or 360° screen.\nArrives in the next build.")
+        case .browser:
+            c.text("Browser", SIMD3(0, 2.55, -3), 0.3)
+            placeholder(in: &c, title: "Browser",
+                        detail: "A real web page on a panel in front of you.\nArrives in the next build.")
         case .results:
             guard let game else { break }
             c.text(newBest ? "New best score" : "Finished", SIMD3(0, 2.5, -3), 0.2, color: accent)
@@ -222,22 +252,34 @@ final class VRWorld {
         for b in buttons() {
             let axes = facingAxes(b.center)
             let hover = b.id == hovered
-            let fill: SIMD4<Float> = hover ? SIMD4(0.08, 0.22, 0.85, 0.94)
-                : b.selected ? SIMD4(0.05, 0.09, 0.34, 0.9) : SIMD4(0.012, 0.016, 0.035, 0.78)
-            let edge: SIMD4<Float> = hover || b.selected ? SIMD4(0.35, 0.6, 1, 1) : SIMD4(0.3, 0.36, 0.55, 0.55)
-            let grow: Float = hover ? 1.05 : 1
-            c.panels.append(Panel(center: b.center, right: axes.right * (b.size.x / 2 * grow),
-                                  up: axes.up * (b.size.y / 2 * grow), color: fill, edge: edge, radius: 0.07,
-                                  edgeWidth: 0.009))
+            // Paper card with a hard ink rule. Hovering inverts it, which is the only state change.
+            let fill: SIMD4<Float> = hover || b.selected ? SIMD4(0, 0, 0, 0.96) : SIMD4(1, 1, 1, 0.96)
+            let edge: SIMD4<Float> = SIMD4(0, 0, 0, 1)
+            let ink = SIMD3<Float>(0, 0, 0), paper = SIMD3<Float>(1, 1, 1)
+            c.panels.append(Panel(center: b.center, right: axes.right * (b.size.x / 2),
+                                  up: axes.up * (b.size.y / 2), color: fill, edge: edge, radius: 0,
+                                  edgeWidth: 0.014))
             if hover, dwell.progress > 0 {
                 let full = b.size.x * 0.86, w = full * dwell.progress
-                let start = b.center - axes.right * ((full - w) / 2) - axes.up * (b.size.y / 2 - 0.04)
+                let start = b.center - axes.right * ((full - w) / 2) - axes.up * (b.size.y / 2 - 0.05)
                 c.panels.append(Panel(center: start + axes.normal * 0.008, right: axes.right * (w / 2),
-                                      up: axes.up * 0.012, color: SIMD4(0.85, 0.92, 1, 1), radius: 0.012))
+                                      up: axes.up * 0.016, color: SIMD4(1, 1, 1, 1), radius: 0))
             }
             let fits = b.size.x * 1.7 / Float(max(b.label.count, 1)) // keeps long labels inside
-            c.text(b.label, b.center + axes.normal * 0.02, min(0.14, min(b.size.y * 0.45, fits)), plate: false)
+            c.text(b.label.uppercased(), b.center + axes.normal * 0.02,
+                   min(0.13, min(b.size.y * 0.42, fits)), color: hover || b.selected ? paper : ink, plate: false)
         }
         return c
+    }
+
+    /// A paper card that honestly says what is not built yet, rather than pretending to work.
+    private func placeholder(in c: inout Canvas, title: String, detail: String) {
+        let axes = facingAxes(SIMD3(0, 1.6, -3))
+        c.panels.append(Panel(center: SIMD3(0, 1.6, -3), right: axes.right * 1.45, up: axes.up * 0.82,
+                              color: SIMD4(1, 1, 1, 0.96), edge: SIMD4(0, 0, 0, 1), radius: 0,
+                              edgeWidth: 0.014))
+        for (i, line) in detail.split(separator: "\n").enumerated() {
+            c.text(String(line), SIMD3(0, 1.5 - Float(i) * 0.2, -2.97), 0.13, plate: false)
+        }
     }
 }

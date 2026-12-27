@@ -23,8 +23,8 @@ struct TextLabel: Equatable {
     var center: SIMD3<Float>
     /// Line height in metres.
     var height: Float
-    var color = SIMD3<Float>(0.93, 0.95, 1)
-    /// Dark backing, so text stays readable over a bright photograph.
+    var color = SIMD3<Float>(0, 0, 0)
+    /// White paper backing, so ink text stays readable over any photograph.
     var plate = true
 }
 
@@ -55,7 +55,7 @@ struct Canvas {
     var surroundings: Surroundings?
 
     mutating func text(_ text: String, _ center: SIMD3<Float>, _ height: Float,
-                       color: SIMD3<Float> = SIMD3(0.93, 0.95, 1), plate: Bool = true) {
+                       color: SIMD3<Float> = SIMD3(0, 0, 0), plate: Bool = true) {
         labels.append(TextLabel(text: text, center: center, height: height, color: color, plate: plate))
     }
 

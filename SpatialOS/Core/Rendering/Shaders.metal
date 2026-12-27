@@ -23,7 +23,8 @@ struct DistortUniforms {
 };
 
 constant int kFloor = 1, kDwellRing = 2, kReticle = 3, kCourt = 4, kWood = 5, kClay = 6,
-             kBasketball = 7, kTennisBall = 8, kCricketBall = 9, kGlossy = 10, kMetal = 11;
+             kBasketball = 7, kTennisBall = 8, kCricketBall = 9, kGlossy = 10, kMetal = 11,
+             kScreen = 12, kSkySphere = 13, kWeb = 14;
 constant float3 kFog = float3(0.0035, 0.004, 0.009);
 
 constexpr sampler skySampler(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
@@ -67,6 +68,7 @@ fragment float4 skyFragment(SkyOut in [[stage_in]], constant SkyUniforms &u [[bu
 
 struct SceneOut {
     float4 position [[position]];
+    float2 uv;
     float3 world;
     float3 normal;
     float4 color;
@@ -90,6 +92,8 @@ vertex SceneOut sceneVertex(uint id [[vertex_id]],
     out.normal = v.normal.xyz;
     out.emissive = v.normal.w;
     out.color = v.color;
+    // Screen content carries its texture coordinate in the colour, and its tint in alpha.
+    out.uv = (out.material == kScreen || out.material == kWeb) ? v.color.xy : float2(0);
     out.viewDistance = length(eye.xyz);
     return out;
 }
@@ -98,7 +102,9 @@ fragment float4 sceneFragment(SceneOut in [[stage_in]], constant EyeUniforms &u 
                               texture2d<float> court [[texture(0)]],
                               texture2d<float> wood [[texture(1)]],
                               texture2d<float> clay [[texture(2)]],
-                              texture2d<float> sky [[texture(3)]]) {
+                              texture2d<float> sky [[texture(3)]],
+                              texture2d<float> video [[texture(4)]],
+                              texture2d<float> web [[texture(5)]]) {
     int m = in.material;
     if (m == kReticle) return float4(in.color.rgb, 1);
     if (m == kDwellRing) return float4(mix(in.color.rgb * 0.35, float3(0.55, 0.75, 1.0), u.params.x), 1);
@@ -146,6 +152,14 @@ fragment float4 sceneFragment(SceneOut in [[stage_in]], constant EyeUniforms &u 
     float3 sun = normalize(float3(0.35, 0.8, 0.5));
     float key = saturate(dot(n, sun));
     float3 ambient = mix(float3(0.16, 0.14, 0.2), float3(0.42, 0.45, 0.55), 0.5 + 0.5 * n.y);
+    if (m == kScreen || m == kWeb || m == kSkySphere) {
+        constexpr sampler videoSampler(filter::linear, address::repeat);
+        // Video texture rows run downwards; world rows run upwards.
+        float2 uv = (m == kScreen || m == kWeb) ? float2(in.uv, 0) : equirect(normalize(in.world), 0.0);
+        if (m == kSkySphere) uv.y = 1.0 - uv.y;
+        texture2d<float> source = m == kWeb ? web : video;
+        return float4(source.sample(videoSampler, uv).rgb, 1);
+    }
     float3 reflected = float3(0);
     if (u.params.z > 0.5) {
         // A very blurred copy of the photo lights each object like the place it is standing in.

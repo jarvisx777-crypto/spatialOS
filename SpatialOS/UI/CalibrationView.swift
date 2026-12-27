@@ -1,114 +1,168 @@
 import SwiftUI
 
+/// Swiss control panel: a live stereo plate on the left, numbered settings blocks on the right.
 struct CalibrationView: View {
     let enterVR: () -> Void
     @EnvironmentObject private var store: SettingsStore
     @State private var session: VRSession?
     @State private var confirmReset = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        HStack(spacing: 24) {
-            VStack(spacing: 16) {
-                VRSurface(settings: store.settings, scene: .calibration, session: $session)
-                    .aspectRatio(CGFloat(DisplayMetrics.iPhone14.widthPx / DisplayMetrics.iPhone14.heightPx),
-                                 contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .accessibilityLabel("Live stereo preview")
-                HStack(spacing: 12) {
-                    Button(action: enterVR) { Text("Check in headset") }
-                        .buttonStyle(PrimaryButtonStyle())
-                    Button { session?.tracker.recenter() } label: {
-                        HStack(spacing: 8) {
-                            Icon(name: "focus-centered")
-                            Text("Recenter")
-                        }
-                        .frame(minHeight: 52)
-                    }
+        VStack(spacing: 0) {
+            heading
+            Rule()
+            ScrollView {
+                HStack(alignment: .top, spacing: 0) {
+                    preview.frame(width: 300)
+                    VRule(weight: 1)
+                    settings.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .frame(maxWidth: .infinity)
-
-            controls.frame(maxWidth: 380)
         }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.background.ignoresSafeArea())
-        .navigationTitle("Calibrate headset")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Button { confirmReset = true } label: { Icon(name: "refresh") }
-                .accessibilityLabel("Reset calibration")
-        }
+        .background(Theme.paper.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Reset all calibration values?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { store.reset() }
         }
     }
 
-    private var controls: some View {
-        Form {
-            Section {
+    private var heading: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Button { dismiss() } label: {
+                Text("←").font(Grotesk.title(18)).foregroundStyle(Theme.ink)
+            }
+            .accessibilityLabel("Back")
+            Text("CALIBRATE")
+                .font(Grotesk.display(13))
+                .tracking(3.2)
+                .padding(.leading, 4)
+            Spacer(minLength: 0)
+            Button { confirmReset = true } label: {
+                Text("RESET").font(Grotesk.tag()).tracking(1.4).foregroundStyle(Theme.ink)
+            }
+        }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.vertical, 14)
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VRSurface(settings: store.settings, scene: .calibration, session: $session)
+                .aspectRatio(CGFloat(DisplayMetrics.iPhone14.widthPx / DisplayMetrics.iPhone14.heightPx),
+                             contentMode: .fit)
+                .overlay(Rectangle().stroke(Theme.ink, lineWidth: Theme.rule))
+                .accessibilityLabel("Live stereo preview")
+
+            Text("PREVIEW").font(Grotesk.tag()).tracking(1.4).foregroundStyle(Theme.mute)
+
+            Button(action: enterVR) {
+                HStack {
+                    Text("Check in headset")
+                    Spacer(minLength: 0)
+                    Text("→")
+                }
+            }
+            .buttonStyle(BrutalButtonStyle())
+
+            Button {
+                session?.tracker.recenter()
+            } label: {
+                Text("Recenter")
+            }
+            .buttonStyle(BrutalButtonStyle(inverted: true))
+        }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.vertical, 24)
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            block("01", "Line up the lenses",
+                  "Adjust until the ring ahead looks like one ring, not two. Phone brightness about 70%.") {
                 slider("Lens spacing", \.lensSeparationMM, VRSettings.Limits.lensSeparation, unit: "mm")
                 slider("Lens height", \.lensVerticalOffsetMM, VRSettings.Limits.verticalOffset, unit: "mm")
-            } header: { Text("1. Line up the lenses") } footer: {
-                Text("Adjust until the ring ahead looks like one ring, not two. Set phone brightness to about 70%.")
             }
-            Section {
+            Rule(weight: 1, color: Theme.hair)
+            block("02", "Straighten the grid",
+                  "Lines bend inwards at the edges: raise the correction. Bulge outwards: lower it.") {
                 slider("Inner correction", \.k1, VRSettings.Limits.k1, decimals: 2)
                 slider("Edge correction", \.k2, VRSettings.Limits.k2, decimals: 2)
                 slider("Lens distance", \.screenToLensMM, VRSettings.Limits.screenToLens, unit: "mm")
                 slider("Field of view", \.maxFOVDegrees, VRSettings.Limits.fov, unit: "°", decimals: 0)
-            } header: { Text("2. Straighten the grid") } footer: {
-                Text("If lines still bend inwards at the edges, raise the correction. If they bulge outwards, lower it.")
             }
-            Section {
+            Rule(weight: 1, color: Theme.hair)
+            block("03", "Set depth",
+                  "Use the distance between your pupils. Posts stand 1, 2, 4 and 8 metres away.") {
                 slider("Eye separation", \.ipdMM, VRSettings.Limits.ipd, unit: "mm")
-            } header: { Text("3. Set depth") } footer: {
-                Text("Use the distance between your pupils. The posts stand 1, 2, 4 and 8 metres away.")
             }
-            Section {
+            Rule(weight: 1, color: Theme.hair)
+            block("04", "Head tracking",
+                  "1× matches your real movement. Look down at the ring at your feet, 1.5 s, to recenter.") {
                 slider("Turn sensitivity", \.turnSensitivity, VRSettings.Limits.sensitivity, unit: "×", decimals: 2)
                 slider("Smoothing", \.smoothing, VRSettings.Limits.smoothing, decimals: 2)
-            } header: { Text("Head tracking") } footer: {
-                Text("1× matches your real movement and is the most comfortable. In VR, look down at the ring around your feet to recenter.")
             }
-            Section {
+            Rule(weight: 1, color: Theme.hair)
+            block("05", "Hands and sound",
+                  "Keep the rear camera uncovered. Frames are analysed on the phone and never saved.") {
                 toggle("Hand tracking", \.handTracking)
                 toggle("Ultra wide camera", \.ultraWideCamera)
                 toggle("Right handed", \.rightHanded)
                 slider("Pinch distance", \.pinchThreshold, VRSettings.Limits.pinch, decimals: 2)
                 slider("Cursor speed", \.cursorGain, VRSettings.Limits.cursorGain, unit: "×", decimals: 2)
                 slider("Sound volume", \.volume, VRSettings.Limits.volume, decimals: 2)
-            } header: { Text("Hands and sound") } footer: {
-                Text("Make sure your headset leaves the rear camera uncovered.")
             }
-            Section("Performance") {
+            Rule(weight: 1, color: Theme.hair)
+            block("06", "Performance", "Lower the resolution if the phone gets warm.") {
                 slider("Resolution", \.renderScale, VRSettings.Limits.renderScale, unit: "×", decimals: 2)
             }
         }
-        .scrollContentBackground(.hidden)
+        .padding(.vertical, 8)
+    }
+
+    private func block<Content: View>(_ number: String, _ title: String, _ note: String,
+                                      @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                NumberTag(number: number)
+                Text(title.uppercased())
+                    .font(Grotesk.title(15))
+                    .tracking(0.6)
+                    .foregroundStyle(Theme.ink)
+            }
+            content()
+            Text(note)
+                .font(Grotesk.body(12))
+                .foregroundStyle(Theme.mute)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Theme.gutter)
+        .padding(.vertical, 20)
     }
 
     private func toggle(_ title: String, _ key: WritableKeyPath<VRSettings, Bool>) -> some View {
-        Toggle(title, isOn: Binding(get: { store.settings[keyPath: key] },
-                                    set: { store.settings[keyPath: key] = $0 }))
-            .listRowBackground(Theme.surface)
+        Toggle(isOn: Binding(get: { store.settings[keyPath: key] },
+                             set: { store.settings[keyPath: key] = $0 })) {
+            Text(title.uppercased()).font(Grotesk.tag(12)).tracking(1.2).foregroundStyle(Theme.ink)
+        }
+        .tint(Theme.ink)
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<VRSettings, Float>,
                         _ range: ClosedRange<Float>, unit: String = "", decimals: Int = 1) -> some View {
         let value = store.settings[keyPath: key]
         let label = String(format: "%.\(decimals)f", value) + (unit == "mm" ? " mm" : unit)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(label).monospacedDigit().foregroundStyle(Theme.secondary)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(title.uppercased()).font(Grotesk.tag(12)).tracking(1.2).foregroundStyle(Theme.ink)
+                Spacer(minLength: 0)
+                Text(label).font(Grotesk.mono(12)).foregroundStyle(Theme.mute)
             }
             Slider(value: Binding(get: { store.settings[keyPath: key] },
                                   set: { store.settings[keyPath: key] = $0 }), in: range)
+                .tint(Theme.ink)
                 .accessibilityLabel(title)
                 .accessibilityValue(label)
         }
-        .listRowBackground(Theme.surface)
     }
 }

@@ -11,6 +11,7 @@ struct SceneVertex {
 /// Matches the material numbers in Shaders.metal.
 enum SceneMaterial: Float {
     case lit = 0, floor, dwellRing, reticle, court, wood, clay, basketball, tennisBall, cricketBall, glossy, metal
+    case screen, skySphere, web
 }
 
 struct SceneMesh {
@@ -23,6 +24,8 @@ struct SceneMesh {
     }
 
     /// Copies prebuilt geometry, for things that never move.
+    mutating func appendRaw(_ incoming: [SceneVertex]) { vertices.append(contentsOf: incoming) }
+
     mutating func append(_ other: SceneMesh) { vertices.append(contentsOf: other.vertices) }
 
     mutating func quad(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>,
@@ -31,6 +34,45 @@ struct SceneMesh {
         for p in [a, b, c, a, c, d] {
             vertices.append(SceneVertex(position: SIMD4(p, material.rawValue), normal: n, color: SIMD4(color, 1)))
         }
+    }
+
+    /// A surface showing video or web content. Texture coordinates ride in the colour channel.
+    mutating func screen(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>,
+                         material: SceneMaterial = .screen) {
+        func uv(_ p: SIMD3<Float>, _ s: Float, _ t: Float) -> SceneVertex {
+            SceneVertex(position: SIMD4(p, material.rawValue), normal: SIMD4(0, 0, 1, 0), color: SIMD4(s, t, 0, 1))
+        }
+        vertices += [uv(a, 0, 1), uv(b, 0, 0), uv(c, 1, 0), uv(a, 0, 1), uv(c, 1, 0), uv(d, 1, 1)]
+    }
+
+    /// Sphere seen from inside, with equirectangular coordinates.
+    mutating func skySphere(radius: Float, segments: Int = 32) {
+        func direction(_ i: Int, _ j: Int) -> SIMD3<Float> {
+            let latitude = (Float(i) / 16 - 0.5) * .pi
+            let longitude = Float(j) / Float(segments) * 2 * .pi
+            return SIMD3(cos(latitude) * sin(longitude), sin(latitude), -cos(latitude) * cos(longitude))
+        }
+        for i in 0..<16 {
+            for j in 0..<segments {
+                let a = direction(i, j) * radius, b = direction(i + 1, j) * radius
+                let c = direction(i + 1, j + 1) * radius, d = direction(i, j + 1) * radius
+                meshQuad(a, b, c, d)
+            }
+        }
+    }
+
+    private mutating func meshQuad(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) {
+        let normal = SIMD4<Float>(0, 1, 0, 0)
+        for p in [a, b, c, a, c, d] {
+            vertices.append(SceneVertex(position: SIMD4(p, SceneMaterial.skySphere.rawValue),
+                                        normal: normal, color: SIMD4(0, 0, 0, 1)))
+        }
+    }
+
+    /// Colour only, no lighting: for screen content and sky boxes.
+    mutating func surface(_ corners: (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, SIMD3<Float>),
+                          color: SIMD3<Float>, material: SceneMaterial) {
+        quad(corners.0, corners.1, corners.2, corners.3, color: color, emissive: 1, material: material)
     }
 
     mutating func box(center c: SIMD3<Float>, size: SIMD3<Float>, color: SIMD3<Float>, emissive: Float = 0) {

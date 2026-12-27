@@ -8,8 +8,8 @@ struct SpatialOSApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark)
-                .tint(Theme.blue)
+                .preferredColorScheme(.light)
+                .tint(Theme.ink)
         }
     }
 }

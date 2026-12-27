@@ -186,6 +186,10 @@ final class StereoRenderer {
         return texture
     }
 
+    /// Content drawn by the scene pass: surfaces for video and web panels.
+    var videoTexture: MTLTexture?
+    var webTexture: MTLTexture?
+
     func draw(in view: MTKView, optics: StereoOptics, head: simd_quatf, dwell: Float, scale: Float,
               scene: SceneKind, canvas: Canvas) {
         inFlight.wait()
@@ -212,7 +216,10 @@ final class StereoRenderer {
 
     /// Runs the same two passes into a texture the CPU can read. Used by the tests.
     func snapshot(optics: StereoOptics, head: simd_quatf, scale: Float = 1,
-                  scene: SceneKind = .calibration, canvas: Canvas = Canvas()) throws -> MTLTexture {
+                  scene: SceneKind = .calibration, canvas: Canvas = Canvas(),
+                  video: MTLTexture? = nil, web: MTLTexture? = nil) throws -> MTLTexture {
+        videoTexture = video
+        webTexture = web
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: Self.colorFormat, width: Int(optics.display.widthPx),
             height: Int(optics.display.heightPx), mipmapped: false)
@@ -291,6 +298,8 @@ final class StereoRenderer {
                 encoder.setFragmentTexture(texture, index: index)
             }
             encoder.setFragmentTexture(photo ?? blank, index: 3)
+            encoder.setFragmentTexture(videoTexture ?? blank, index: 4)
+            encoder.setFragmentTexture(webTexture ?? blank, index: 5)
             if let fixed {
                 encoder.setVertexBuffer(fixed.buffer, offset: 0, index: 0)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: fixed.count)
@@ -340,7 +349,7 @@ final class StereoRenderer {
                 let pad = label.height * 0.35
                 panel(Panel(center: label.center - axes.normal * 0.012,
                             right: right + axes.right * pad, up: up + axes.up * (pad * 0.35),
-                            color: SIMD4(0.008, 0.01, 0.022, 0.72), radius: label.height * 0.4))
+                            color: SIMD4(1, 1, 1, 0.94), radius: 0))
             }
             let base = OverlayVertex(position: .zero, uv: .zero, color: SIMD4(label.color, 1))
             // Texture rows run downwards.

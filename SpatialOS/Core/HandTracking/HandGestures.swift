@@ -49,6 +49,21 @@ struct HandPose {
         guard let thumb = points[.thumbTip] else { return index }
         return (index + thumb) / 2
     }
+
+    /// Which way the index finger leans, as a tangent offset. A straight finger poking forward
+    /// reads near zero; one tilted to the right leans right. Used to refine the pointing ray.
+    var fingerTilt: SIMD3<Float>? {
+        guard let tip = points[.indexTip], let pip = points[.indexPIP] else { return nil }
+        let lean = tip - pip
+        let length = simd_length(lean)
+        guard length > 1e-4 else { return nil }
+        // Palm length normalises for distance: far hands give a shorter finger.
+        let palm = points[.wrist].flatMap { w in points[.middleMCP].map { simd_distance(w, $0) } } ?? 0.1
+        return SIMD3(lean / max(palm, 1e-3), 0)
+    }
+
+    /// Middle-finger knuckle: the most stable point on a moving hand, used for swipe tracking.
+    var palmCentre: SIMD2<Float>? { points[.middleMCP] }
 }
 
 enum HandShape: String { case point, openPalm, fist, twoFingers, other }
@@ -58,6 +73,8 @@ enum SwipeDirection { case left, right, up, down }
 struct HandState {
     var isTracked = false
     var aim = SIMD2<Float>(0, 0)
+    /// Index finger lean, in tangent units. `nil` until the hand has been seen cleanly.
+    var fingerTip: SIMD3<Float>?
     var isPinching = false
     var pinchBegan = false
     /// Not set when tracking is lost mid-pinch: a vanished hand is not a deliberate release.
